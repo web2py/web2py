@@ -629,16 +629,23 @@ def safe_eval(node_or_string, env):
     """
     _safe_names = {"None": None, "True": True, "False": False}
     _safe_names.update(env)
-    if isinstance(node_or_string, basestring):
+    if isinstance(node_or_string, str):
         node_or_string = ast.parse(node_or_string, mode="eval")
     if isinstance(node_or_string, ast.Expression):
         node_or_string = node_or_string.body
 
+    def _is_number(node):
+        return (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, (int, float, complex))
+            and not isinstance(node.value, bool)
+        )
+
     def _convert(node):
-        if isinstance(node, ast.Str):
-            return node.s
-        elif isinstance(node, ast.Num):
-            return node.n
+        if isinstance(node, ast.Constant) and (
+            node.value is None or isinstance(node.value, (str, bool, int, float, complex))
+        ):
+            return node.value
         elif isinstance(node, ast.Tuple):
             return tuple(map(_convert, node.elts))
         elif isinstance(node, ast.List):
@@ -653,13 +660,13 @@ def safe_eval(node_or_string, env):
         elif (
             isinstance(node, ast.BinOp)
             and isinstance(node.op, (ast.Add, ast.Sub))
-            and isinstance(node.right, ast.Num)
-            and isinstance(node.right.n, complex)
-            and isinstance(node.left, ast.Num)
-            and isinstance(node.left.n, (int, long, float))
+            and _is_number(node.right)
+            and isinstance(node.right.value, complex)
+            and _is_number(node.left)
+            and not isinstance(node.left.value, complex)
         ):
-            left = node.left.n
-            right = node.right.n
+            left = node.left.value
+            right = node.right.value
             if isinstance(node.op, ast.Add):
                 return left + right
             else:
