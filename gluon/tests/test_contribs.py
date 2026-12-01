@@ -155,6 +155,30 @@ class TestContribs(unittest.TestCase):
             autolinks.expand_one("http://good.com/page", {"http://good.com/page": {}}),
         )
 
+    def test_markmin_safe_eval(self):
+        from gluon.contrib.markmin.markmin2html import safe_eval
+
+        self.assertEqual(
+            safe_eval("{'a': 1, 'b': 'x', 'c': (2.5, [True, None]), 'd': 1+2j}", {}),
+            {"a": 1, "b": "x", "c": (2.5, [True, None]), "d": 1 + 2j},
+        )
+        self.assertEqual(safe_eval("x", {"x": 5}), 5)
+        for expression in ("open('x')", "().__class__", "unknown", "1 + 1", "b''"):
+            with self.assertRaises(ValueError):
+                safe_eval(expression, {})
+
+    def test_markmin_component_keyword_arguments(self):
+        from gluon.contrib.markmin.markmin2html import render
+
+        def component(a=0, b=0):
+            return "a=%r b=%r" % (a, b)
+
+        # the arguments reach the component as keywords, not as the raw text
+        self.assertEqual(
+            render("@{component:a=1,b='x'}", environment=dict(component=component)),
+            "<p>a=1 b='x'</p>",
+        )
+
     def test_autolinks_rejects_unsafe_url_schemes(self):
         from gluon.contrib import autolinks
         from gluon.contrib.markmin.markmin2html import render
