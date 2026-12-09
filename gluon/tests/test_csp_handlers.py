@@ -57,7 +57,7 @@ def new_request(application="a", controller="c", function="f"):
     request.application = application
     request.controller = controller
     request.function = function
-    request.folder = "applications/%s" % application
+    request.folder = os.path.join("applications", application)
     request.env.http_host = "127.0.0.1:8000"
     request.env.remote_addr = "127.0.0.1"
     request.client = request.env.remote_addr
