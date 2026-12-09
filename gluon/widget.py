@@ -16,6 +16,7 @@ import math
 import os
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -73,11 +74,14 @@ def run_system_tests(options):
             "COVERAGE_PROCESS_START", coverage_config_file
         )
         run_args = [coverage_exec, "run", "--rcfile=%s" % coverage_config]
-        # replace the current process
-        os.execvpe(run_args[0], run_args + call_args, os.environ)
     else:
         run_args = [sys.executable]
-        # replace the current process
+
+    if os.name == "nt":
+        sys.exit(subprocess.call(run_args + call_args))
+    elif options.with_coverage:
+        os.execvpe(run_args[0], run_args + call_args, os.environ)
+    else:
         os.execv(run_args[0], run_args + call_args)
 
 
