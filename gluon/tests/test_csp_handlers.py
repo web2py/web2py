@@ -510,9 +510,9 @@ class TestCSPWelcome(CSPTestCase):
         self.assertEqual(missing, [])
 
     def test_web2py_js_binds_the_attributes(self):
-        # every attribute the helpers render needs its listener in the copies
-        # of web2py.js used by the applications that enable CSP
-        for application in ("welcome", "admin"):
+        # every attribute the helpers render needs its listener in the copy of
+        # web2py.js of each application that ships appadmin
+        for application in ("welcome", "admin", "examples"):
             path = os.path.join(
                 "applications", application, "static", "js", "web2py.js"
             )
