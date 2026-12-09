@@ -51,6 +51,7 @@ def tearDownModule():
 class TestContribs(unittest.TestCase):
     """Tests the contrib package"""
 
+    @unittest.skipIf(os.name == "nt", "PAM is not available on Windows")
     def test_pam_authentication_requires_account_approval(self):
         from gluon.contrib import pam
 
