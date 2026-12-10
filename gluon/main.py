@@ -557,7 +557,7 @@ def wsgibase(environ, responder):
                     web2py_error="ticket %s" % ticket,
                 )
 
-        except:
+        except Exception:
             if request.body:
                 request.body.close()
 
@@ -570,7 +570,7 @@ def wsgibase(environ, responder):
                     response._custom_rollback()
                 else:
                     BaseAdapter.close_all_instances("rollback")
-            except:
+            except Exception:
                 pass
             e = RestrictedError("Framework", "", "", locals())
             ticket = e.log(request) or "unrecoverable"
