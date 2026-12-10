@@ -9,10 +9,13 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest.mock import Mock, patch
 from urllib import request as urllib2
+from wsgiref.util import setup_testing_defaults
 
 from gluon.contrib.webclient import WebClient
 from gluon.fileutils import create_app
+from gluon.main import wsgibase
 
 test_app_name = "_test_web"
 
@@ -66,6 +69,23 @@ class Cookie(unittest.TestCase):
         client._parse_headers_in_cookies()
         self.assertIn("key", client.cookies)
         self.assertEqual(client.cookies["key"], "value with one = and another one =")
+
+
+class TestWSGI(unittest.TestCase):
+    @patch("gluon.main.RestrictedError.log", return_value="test-ticket")
+    def test_worker_exit_does_not_create_ticket(self, log):
+        environ = {"PATH_INFO": "/welcome/default/index"}
+        setup_testing_defaults(environ)
+        respond = Mock()
+        worker_exit = SystemExit(1)
+
+        with patch("gluon.main.serve_controller", side_effect=worker_exit):
+            with self.assertRaises(SystemExit) as caught:
+                wsgibase(environ, respond)
+
+        self.assertIs(caught.exception, worker_exit)
+        log.assert_not_called()
+        respond.assert_not_called()
 
 
 class LiveTest(unittest.TestCase):
