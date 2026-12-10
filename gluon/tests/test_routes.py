@@ -6,9 +6,13 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
+from wsgiref.util import setup_testing_defaults
 
 from gluon.html import URL
 from gluon.http import HTTP
+from gluon.main import wsgibase
 from gluon.rewrite import (
     filter_err,
     filter_url,
@@ -260,6 +264,29 @@ default_application = 'defapp'
         self.assertIn("request_url=%2Fapp%2Fx%22onmouseover", location)
         self.assertNotIn('"', location)
         self.assertNotIn('"onmouseover="alert(1)', result.body)
+
+    def test_routes_onerror_before_request_url_is_set(self):
+        path = "/welcome/missing-controller"
+        query = "source=example&format=text"
+        for routes_in in ([], [(path, "400->/unused")]):
+            with self.subTest(routes_in=routes_in):
+                load(
+                    data=f"routes_in = {routes_in!r}\n"
+                    "routes_onerror = [('*/400', 'https://example.com/error')]"
+                )
+                environ = {"PATH_INFO": path, "QUERY_STRING": query}
+                setup_testing_defaults(environ)
+                respond = Mock()
+
+                wsgibase(environ, respond)
+
+                status, headers = respond.call_args.args
+                self.assertEqual(status.split()[0], "303")
+                location = dict(headers)["Location"]
+                params = parse_qs(urlsplit(location).query)
+                self.assertEqual(params["code"], ["400"])
+                self.assertEqual(params["requested_uri"], [f"{path}?{query}"])
+                self.assertEqual(params["request_url"], [path])
 
     def test_routes_args(self):
         """

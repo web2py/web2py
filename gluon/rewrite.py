@@ -277,11 +277,18 @@ def try_rewrite_on_error(http_response, request, environ, ticket=None):
                     query_string += "&"
                 else:
                     path_info, query_string = uri, ""
+                # Routing can raise before these fields are copied onto request.
+                requested_uri = request.env.request_uri
+                if requested_uri is None:
+                    requested_uri = environ.get("REQUEST_URI")
+                request_url = request.url
+                if request_url is None:
+                    request_url = environ.get("PATH_INFO")
                 query_string += "code=%s&ticket=%s&requested_uri=%s&request_url=%s" % (
                     status,
                     ticket,
-                    quote_plus(request.env.request_uri),
-                    quote_plus(request.url),
+                    quote_plus(requested_uri if requested_uri is not None else ""),
+                    quote_plus(request_url if request_url is not None else ""),
                 )
                 if uri.startswith("http://") or uri.startswith("https://"):
                     # make up a response
