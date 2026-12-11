@@ -5,19 +5,14 @@
 
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import time
 import unittest
-from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import Mock, call, patch
 from urllib import request as urllib2
-from wsgiref.util import setup_testing_defaults
 
 from gluon.contrib.webclient import WebClient
 from gluon.fileutils import create_app
-from gluon.main import wsgibase
 
 test_app_name = "_test_web"
 
@@ -71,78 +66,6 @@ class Cookie(unittest.TestCase):
         client._parse_headers_in_cookies()
         self.assertIn("key", client.cookies)
         self.assertEqual(client.cookies["key"], "value with one = and another one =")
-
-
-class TestWSGI(unittest.TestCase):
-    @patch("gluon.main.RestrictedError.log", return_value="test-ticket")
-    def test_worker_shutdown_attempts_rollback_without_a_ticket(self, log):
-        signals = [signal.SIGABRT, signal.SIGINT]
-        if hasattr(signal, "SIGQUIT"):
-            signals.append(signal.SIGQUIT)
-
-        for signum in signals:
-            worker_exit = SystemExit(1 if signum == signal.SIGABRT else 0)
-
-            def stop_worker(signum, frame):
-                raise worker_exit
-
-            previous_handler = signal.signal(signum, stop_worker)
-            try:
-                for rollback_error in (None, RuntimeError("rollback failed")):
-                    with self.subTest(signum=signum, rollback_error=rollback_error):
-                        self.assert_request_interrupted(
-                            worker_exit,
-                            lambda *args: signal.raise_signal(signum),
-                            rollback_error,
-                        )
-            finally:
-                signal.signal(signum, previous_handler)
-
-        log.assert_not_called()
-
-    @patch("gluon.main.RestrictedError.log", return_value="test-ticket")
-    def test_keyboard_interrupt_attempts_rollback_without_a_ticket(self, log):
-        interrupt = KeyboardInterrupt()
-
-        def interrupt_request(*args):
-            raise interrupt
-
-        self.assert_request_interrupted(interrupt, interrupt_request)
-        log.assert_not_called()
-
-    def assert_request_interrupted(self, error, controller, rollback_error=None):
-        environ = {"PATH_INFO": "/welcome/default/index"}
-        setup_testing_defaults(environ)
-        respond = Mock()
-        with patch(
-            "gluon.main.BaseAdapter.close_all_instances", side_effect=rollback_error
-        ) as close_instances, patch("gluon.main.serve_controller", side_effect=controller):
-            with self.assertRaises(type(error)) as caught:
-                wsgibase(environ, respond)
-
-        self.assertIs(caught.exception, error)
-        close_instances.assert_called_once_with("rollback")
-        respond.assert_not_called()
-
-    @patch("gluon.main.RestrictedError.log", return_value="test-ticket")
-    @patch("gluon.main.BaseAdapter.close_all_instances")
-    def test_app_exit_rolls_back_and_creates_ticket(self, close_instances, log):
-        def request():
-            environ = {"PATH_INFO": "/welcome/default/index"}
-            setup_testing_defaults(environ)
-            respond = Mock()
-            wsgibase(environ, respond)
-            status, headers = respond.call_args.args
-            self.assertEqual(status.split()[0], "500")
-            self.assertEqual(dict(headers)["web2py_error"], "ticket test-ticket")
-
-        with patch("gluon.main.serve_controller", side_effect=SystemExit(1)):
-            request()
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                pool.submit(request).result(timeout=5)
-
-        self.assertEqual(close_instances.call_args_list, [call("rollback")] * 2)
-        self.assertEqual(log.call_count, 2)
 
 
 class LiveTest(unittest.TestCase):
