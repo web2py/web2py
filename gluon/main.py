@@ -282,26 +282,6 @@ class LazyWSGI(object):
         return middleware
 
 
-def _is_worker_shutdown(error):
-    """Distinguish a shutdown signal handler from an app calling sys.exit()."""
-    if not isinstance(error, SystemExit):
-        return False
-    handler_codes = []
-    for name in ("SIGABRT", "SIGINT", "SIGQUIT"):
-        signum = getattr(signal, name, None)
-        if signum is not None:
-            handler = signal.getsignal(signum)
-            handler_code = getattr(handler, "__code__", None)
-            if handler_code is not None:
-                handler_codes.append(handler_code)
-    traceback = error.__traceback__
-    while traceback is not None:
-        if any(traceback.tb_frame.f_code is code for code in handler_codes):
-            return True
-        traceback = traceback.tb_next
-    return False
-
-
 def wsgibase(environ, responder):
     """
     The gluon wsgi application. The first function called when a page
@@ -577,7 +557,10 @@ def wsgibase(environ, responder):
                     web2py_error="ticket %s" % ticket,
                 )
 
-        except BaseException as error:
+        except:
+            if request.body:
+                request.body.close()
+
             # ##################################################
             # on application error, rollback database
             # ##################################################
@@ -587,18 +570,8 @@ def wsgibase(environ, responder):
                     response._custom_rollback()
                 else:
                     BaseAdapter.close_all_instances("rollback")
-            except (Exception, SystemExit) as rollback_error:
-                if _is_worker_shutdown(rollback_error):
-                    raise
-
-            if not isinstance(error, (Exception, SystemExit)) or _is_worker_shutdown(
-                error
-            ):
-                # Preserve process-control exceptions after attempting rollback.
-                raise
-            if request.body:
-                request.body.close()
-
+            except:
+                pass
             e = RestrictedError("Framework", "", "", locals())
             ticket = e.log(request) or "unrecoverable"
             http_response = HTTP(
