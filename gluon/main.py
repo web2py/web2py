@@ -283,7 +283,10 @@ class LazyWSGI(object):
 
 
 def _is_worker_shutdown(error):
-    """Distinguish a shutdown signal handler from an app calling sys.exit()."""
+    """Distinguish a worker being stopped from an app error such as sys.exit()."""
+    # gevent stops a request by raising GreenletExit in it.
+    if isinstance(error, KeyboardInterrupt) or type(error).__name__ == "GreenletExit":
+        return True
     if not isinstance(error, SystemExit):
         return False
     handler_codes = []
@@ -587,13 +590,11 @@ def wsgibase(environ, responder):
                     response._custom_rollback()
                 else:
                     BaseAdapter.close_all_instances("rollback")
-            except (Exception, SystemExit) as rollback_error:
+            except BaseException as rollback_error:
                 if _is_worker_shutdown(rollback_error):
                     raise
 
-            if not isinstance(error, (Exception, SystemExit)) or _is_worker_shutdown(
-                error
-            ):
+            if _is_worker_shutdown(error):
                 # Preserve process-control exceptions after attempting rollback.
                 raise
             if request.body:

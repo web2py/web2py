@@ -3,6 +3,7 @@
     Unit tests for running web2py
 """
 
+import asyncio
 import os
 import shutil
 import signal
@@ -108,6 +109,18 @@ class TestWSGI(unittest.TestCase):
             raise interrupt
 
         self.assert_request_interrupted(interrupt, interrupt_request)
+        # also when it comes during the rollback
+        self.assert_request_interrupted(interrupt, ValueError(), interrupt)
+        log.assert_not_called()
+
+    @patch("gluon.main.RestrictedError.log", return_value="test-ticket")
+    def test_greenlet_exit_attempts_rollback_without_a_ticket(self, log):
+        # Same name as the exception gevent uses to stop a request.
+        class GreenletExit(BaseException):
+            pass
+
+        error = GreenletExit()
+        self.assert_request_interrupted(error, error)
         log.assert_not_called()
 
     def assert_request_interrupted(self, error, controller, rollback_error=None):
@@ -126,7 +139,10 @@ class TestWSGI(unittest.TestCase):
 
     @patch("gluon.main.RestrictedError.log", return_value="test-ticket")
     @patch("gluon.main.BaseAdapter.close_all_instances")
-    def test_app_exit_rolls_back_and_creates_ticket(self, close_instances, log):
+    def test_app_error_rolls_back_and_creates_ticket(self, close_instances, log):
+        class AppError(BaseException):
+            pass
+
         def request():
             environ = {"PATH_INFO": "/welcome/default/index"}
             setup_testing_defaults(environ)
@@ -136,13 +152,22 @@ class TestWSGI(unittest.TestCase):
             self.assertEqual(status.split()[0], "500")
             self.assertEqual(dict(headers)["web2py_error"], "ticket test-ticket")
 
-        with patch("gluon.main.serve_controller", side_effect=SystemExit(1)):
-            request()
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                pool.submit(request).result(timeout=5)
+        for error in (SystemExit(1), asyncio.CancelledError(), AppError()):
+            for rollback_error in (None, error):
+                close_instances.reset_mock()
+                close_instances.side_effect = rollback_error
+                log.reset_mock()
+                with self.subTest(error=error, rollback_error=rollback_error), patch(
+                    "gluon.main.serve_controller", side_effect=error
+                ):
+                    request()
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        pool.submit(request).result(timeout=5)
 
-        self.assertEqual(close_instances.call_args_list, [call("rollback")] * 2)
-        self.assertEqual(log.call_count, 2)
+                    self.assertEqual(
+                        close_instances.call_args_list, [call("rollback")] * 2
+                    )
+                    self.assertEqual(log.call_count, 2)
 
 
 class LiveTest(unittest.TestCase):
