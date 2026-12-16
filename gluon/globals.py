@@ -1651,7 +1651,8 @@ class Session(Storage):
         )
         rcookies = response.cookies
         rcookies.pop(name, None)
-        rcookies[name] = value
+        # A bytes value would be sent as the text "b'hmac256:...'", which no later request can read back.
+        rcookies[name] = value.decode("ascii")
         rcookies[name]["path"] = "/"
         expires = response.session_cookie_expires
         if isinstance(expires, datetime.datetime):
