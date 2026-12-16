@@ -244,6 +244,9 @@ def secure_loads(
     allowed_classes=None,
 ):
     """loads a signed data dump"""
+    # A cookie's value arrives as str.
+    if isinstance(data, str):
+        data = data.encode("utf8")
     components = data.count(b":")
     if components == 1:
         return secure_loads_deprecated(

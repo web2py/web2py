@@ -644,6 +644,21 @@ class testResponse(unittest.TestCase):
         self.assertIn("httponly", cookie)
         self.assertIn("samesite=lax", cookie)
 
+    def test_cookie_session_survives_the_next_request(self):
+        # The browser sends back the Set-Cookie value; the next request must rebuild the session from it.
+        current = setup_clean_cookie_session()
+        current.session.user_id = 7
+        current.session._try_store_in_cookie_or_file(current.request, current.response)
+        header = current.response.cookies.output(header="").strip()
+
+        request = Request(env={})
+        request.application, request.controller, request.function = "a", "c", "f"
+        request.folder = "applications/admin"
+        request.cookies.load(header.split(";")[0])
+        session = Session()
+        session.connect(request, Response(), cookie_key="secret")
+        self.assertEqual(session.user_id, 7)
+
     def test_cookie_session_data_cookie_gets_secure_attribute(self):
         current = setup_clean_cookie_session()
         current.session.user_id = 1
