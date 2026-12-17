@@ -681,7 +681,7 @@ class UploadWidget(FormWidget):
                 image = IMG(_src=url, _width=cls.DEFAULT_WIDTH)
 
             requires = attr["requires"]
-            if requires == [] or isinstance(requires, IS_EMPTY_OR):
+            if requires is None or requires == [] or isinstance(requires, IS_EMPTY_OR):
                 inp = DIV(
                     inp,
                     SPAN(
