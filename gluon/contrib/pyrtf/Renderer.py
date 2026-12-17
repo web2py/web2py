@@ -89,9 +89,9 @@ class Settings(list):
         self._append = super(Settings, self).append
 
     def append(self, value, mask=None, fallback=None):
-        if (value is not 0) and value in [False, None, ""]:
+        if value is False or value in (None, ""):
             if fallback:
-                self._append(self, fallback)
+                self._append(fallback)
 
         else:
             if mask:
