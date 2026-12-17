@@ -419,6 +419,9 @@ class Request(Storage):
                             file_storage = Storage(
                                 filename=part.filename,  # already decoded properly
                                 file=BytesIO(part.raw),
+                                # As cgi.FieldStorage set them: apps tell a CSV or an image by .type.
+                                name=part.name,
+                                type=parse_options_header(part.headers.get("Content-Type", "text/plain"))[0],
                             )
                             post_vars[part.name] = (
                                 file_storage
