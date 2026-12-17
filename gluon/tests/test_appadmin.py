@@ -560,7 +560,6 @@ class TestAppAdmin(unittest.TestCase):
         )
 
     def test_errors_lists_unreadable_legacy_xml_ticket(self):
-        import marshal
         import pickle
         import tempfile
 
@@ -570,7 +569,9 @@ class TestAppAdmin(unittest.TestCase):
             def __reduce__(self):
                 from gluon.html import XML_unpickle
 
-                return XML_unpickle, (marshal.dumps("<b>legacy</b>"),)
+                # marshal.dumps output with FLAG_REF set, as old tickets stored it: invalid UTF-8.
+                # Python 3.15 may leave the flag off here, and the ticket would then read as valid.
+                return XML_unpickle, (b"\xfa\r<b>legacy</b>",)
 
         with tempfile.TemporaryDirectory() as temporary_directory:
             load_controller = self.prepare_multi_user_admin_env()
