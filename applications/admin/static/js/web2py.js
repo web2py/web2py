@@ -209,12 +209,13 @@
                 else t.fadeOut();
             });
             doc.on('keyup', 'input.integer', function () {
-                var nvalue = this.value.reverse().replace(/[^0-9\-]|\-(?=.)/g, '').reverse();
+                /* drop other characters first, so a pasted '\t-12' keeps its sign */
+                var nvalue = this.value.replace(/[^0-9\-]/g, '').reverse().replace(/\-(?=.)/g, '').reverse();
                 if (this.value != nvalue) this.value = nvalue;
             });
             doc.on('keyup', 'input.double, input.decimal', function () {
-                var nvalue = this.value.reverse().replace(
-                    /[^0-9\-\.,]|[\-](?=.)|[\.,](?=[0-9]*[\.,])/g, '').reverse();
+                var nvalue = this.value.replace(/[^0-9\-\.,]/g, '').reverse().replace(
+                    /[\-](?=.)|[\.,](?=[0-9]*[\.,])/g, '').reverse();
                 if (this.value != nvalue) this.value = nvalue;
             });
             var confirm_message = !web2py.isUndefined(w2p_ajax_confirm_message) ? w2p_ajax_confirm_message :
