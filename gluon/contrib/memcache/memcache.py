@@ -149,7 +149,7 @@ class Client(threading.local):
     @group Integers: incr, decr
     @group Removal: delete, delete_multi
     @sort: __init__, set_servers, forget_dead_hosts, disconnect_all,
-           debuglog,\ set, set_multi, add, replace, get, get_multi,
+           debuglog,\\ set, set_multi, add, replace, get, get_multi,
            incr, decr, delete, delete_multi
     """
 

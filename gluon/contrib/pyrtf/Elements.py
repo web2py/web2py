@@ -697,11 +697,11 @@ class Table:
 
 class Cell(list):
     """
-    \clvertalt  Text is top-aligned in cell (the default).
-    \clvertalc  Text is centered vertically in cell.
-    \clvertalb  Text is bottom-aligned in cell.
-    \cltxlrtb   Vertical text aligned left (direction bottom up).
-    \cltxtbrl   Vertical text aligned right (direction top down).
+    \\clvertalt  Text is top-aligned in cell (the default).
+    \\clvertalc  Text is centered vertically in cell.
+    \\clvertalb  Text is bottom-aligned in cell.
+    \\cltxlrtb   Vertical text aligned left (direction bottom up).
+    \\cltxtbrl   Vertical text aligned right (direction top down).
     """
 
     ALIGN_TOP = 1
