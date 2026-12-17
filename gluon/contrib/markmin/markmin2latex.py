@@ -35,7 +35,7 @@ regex_maps = [
         re.compile(r"^\+ +(?P<t>.*)", re.M),
         r"\\begin{itemize}\n\\item \g<t>\n\\end{itemize}",
     ),
-    (re.compile(r"\\\\end\{itemize\}\s+\\\\begin\{itemize\}"), "\n"),
+    (re.compile(r"\\end\{itemize\}\s+\\begin\{itemize\}"), "\n"),
     (re.compile(r"\n\s+\n"), "\n\n"),
 ]
 regex_table = re.compile(r"^\-{4,}\n(?P<t>.*?)\n\-{4,}(:(?P<c>\w+))?\n", re.M | re.S)
