@@ -83,6 +83,17 @@ class TestContribs(unittest.TestCase):
         self.assertTrue(fpdf.FPDF_VERSION.encode("utf8") in pdf_out, "version string")
         self.assertTrue(b"hello world" in pdf_out, "sample message")
 
+    def test_pyrtf_settings_fallback(self):
+        from gluon.contrib.pyrtf.Renderer import Settings
+
+        # An unset value writes its fallback control word instead, if one is given.
+        settings = Settings()
+        settings.append(False, "b%s", "b0")
+        settings.append(None, "i%s")
+        # Control: 0 is a real setting, not an unset one.
+        settings.append(0, "fs%s", "fs24")
+        self.assertEqual(settings.Join(), "\\b0\\fs0")
+
     def test_appconfig(self):
         """
         Test for the appconfig module
