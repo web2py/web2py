@@ -86,12 +86,12 @@ class TestContribs(unittest.TestCase):
     def test_pyrtf_settings_fallback(self):
         from gluon.contrib.pyrtf.Renderer import Settings
 
-        # An unset value writes its fallback control word instead, if one is given.
         settings = Settings()
         settings.append(False, "b%s", "b0")
         settings.append(None, "i%s")
-        # Control: 0 is a real setting, not an unset one.
+        # Keep integer zero, but omit floating-point zero as before.
         settings.append(0, "fs%s", "fs24")
+        settings.append(0.0, "fs%s")
         self.assertEqual(settings.Join(), "\\b0\\fs0")
 
     def test_appconfig(self):

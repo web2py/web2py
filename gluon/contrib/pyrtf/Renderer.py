@@ -89,7 +89,8 @@ class Settings(list):
         self._append = super(Settings, self).append
 
     def append(self, value, mask=None, fallback=None):
-        if value is False or value in (None, ""):
+        # Integer zero is a setting; other values equal to False are unset.
+        if type(value) is not int and value in (False, None, ""):
             if fallback:
                 self._append(fallback)
 
