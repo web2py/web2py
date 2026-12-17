@@ -190,6 +190,18 @@ class TestContribs(unittest.TestCase):
             "<p>a=1 b='x'</p>",
         )
 
+    def test_markmin2latex_list(self):
+        from gluon.contrib.markmin.markmin2latex import render
+
+        # Consecutive list lines form one LaTeX list, for either bullet marker.
+        for marker in "-+":
+            with self.subTest(marker=marker):
+                body = render("%s a\n%s b\n%s c" % (marker, marker, marker))[0]
+                self.assertEqual(body.count("\\begin{itemize}"), 1, body)
+                self.assertEqual(body.count("\\end{itemize}"), 1, body)
+                items = body.split("\\begin{itemize}")[1].split("\\end{itemize}")[0]
+                self.assertEqual(items.split(), ["\\item", "a", "\\item", "b", "\\item", "c"])
+
     def test_autolinks_rejects_unsafe_url_schemes(self):
         from gluon.contrib import autolinks
         from gluon.contrib.markmin.markmin2html import render
