@@ -5,12 +5,15 @@
     Unit tests for gluon.sqlhtml
 """
 import datetime
+import io
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 
 from gluon.sqlhtml import (SQLFORM, SQLTABLE, ExporterCSV, ExporterCSV_hidden,
-                           ExporterTSV, ExporterTSV_hidden, safe_int)
+                           ExporterTSV, ExporterTSV_hidden, UploadWidget, safe_int)
 
 DEFAULT_URI = os.getenv("DB", "sqlite:memory")
 
@@ -220,15 +223,102 @@ class TestGridExportFormulaInjection(unittest.TestCase):
 #         pass
 
 
-# class TestUploadWidget(unittest.TestCase):
-#     def test__attributes(self):
-#         pass
+class TestUploadWidget(unittest.TestCase):
+    STORED = "doc.attachment.abc.txt"
+    # Every requires that accepts an empty value, so a stored file may be removed; None turns validation off.
+    DELETABLE = (None, [], IS_EMPTY_OR(IS_LENGTH(1000)))
 
-#     def test_represent(self):
-#         pass
+    def setUp(self):
+        from gluon.globals import current
 
-#     def test_widget(self):
-#         pass
+        self.current = current
+        self.saved = {k: getattr(current, k) for k in ("request", "response", "session", "T") if hasattr(current, k)}
+        self.uploads = tempfile.mkdtemp()
+        current.request = Request(env={})
+        current.response = Response()
+        current.session = Session()
+        current.T = TranslatorFactory("", "en")
+        self.db = DAL(DEFAULT_URI, check_reserved=["all"])
+        self.db.define_table(
+            "doc",
+            Field("name"),
+            Field("attachment", "upload", uploadfolder=self.uploads),
+        )
+
+    def tearDown(self):
+        self.db.close()
+        shutil.rmtree(self.uploads)
+        for k in ("request", "response", "session", "T"):
+            if k in self.saved:
+                setattr(self.current, k, self.saved[k])
+            elif hasattr(self.current, k):
+                delattr(self.current, k)
+
+    def has_delete_checkbox(self, requires):
+        self.db.doc.attachment.requires = requires
+        html = UploadWidget.widget(self.db.doc.attachment, self.STORED, download_url="/a/default/download")
+        return 'name="attachment__delete"' in html.xml()
+
+    def test_widget_offers_delete_when_field_may_be_empty(self):
+        for requires in self.DELETABLE:
+            with self.subTest(requires=requires):
+                self.assertTrue(self.has_delete_checkbox(requires))
+        # A required file cannot be removed, only replaced.
+        self.assertFalse(self.has_delete_checkbox(IS_NOT_EMPTY()))
+        self.assertFalse(self.has_delete_checkbox([IS_LENGTH(1000)]))
+
+    def post(self, rid, **fields):
+        """Build the request a browser sends for this update form; a file input left empty sends no file."""
+        boundary = "XyZboundary"
+        parts = []
+        for name, value in fields.items():
+            if value is None:
+                parts.append(
+                    '--%s\r\nContent-Disposition: form-data; name="%s"; filename=""\r\n'
+                    "Content-Type: application/octet-stream\r\n\r\n\r\n" % (boundary, name)
+                )
+            else:
+                parts.append('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (boundary, name, value))
+        body = ("".join(parts) + "--%s--\r\n" % boundary).encode("utf8")
+        # main.wsgibase adds the lowercase copy of each key that rewrite.url_in reads.
+        request = Request(
+            env={
+                "REQUEST_METHOD": "POST",
+                "request_method": "POST",
+                "CONTENT_TYPE": "multipart/form-data; boundary=%s" % boundary,
+                "CONTENT_LENGTH": str(len(body)),
+                "wsgi.input": io.BytesIO(body),
+            }
+        )
+        request.application, request.controller, request.function = "a", "c", "f"
+        request.folder = self.uploads
+        # main.wsgibase closes the body's temporary file after each request.
+        self.addCleanup(lambda: request.body.close())
+        self.current.request = request
+        self.current.session["_formkey[doc/%s]" % rid] = ["k"]
+
+    def submit(self, delete, requires):
+        """Save the edit form of a row holding a file, leaving the file input empty; returns the stored value."""
+        rid = self.db.doc.insert(name="n", attachment=self.STORED)
+        self.db.doc.attachment.requires = requires
+        fields = dict(_formname="doc/%s" % rid, _formkey="k", id=rid, name="n", attachment=None)
+        if delete:
+            fields["attachment__delete"] = "on"
+        self.post(rid, **fields)
+        form = SQLFORM(self.db.doc, rid, upload="/a/default/download")
+        self.assertTrue(form.process().accepted, form.errors)
+        return self.db.doc[rid].attachment
+
+    def test_delete_checkbox_clears_the_stored_file(self):
+        for requires in self.DELETABLE:
+            with self.subTest(requires=requires):
+                self.assertEqual(self.submit(delete=True, requires=requires), "")
+
+    def test_untouched_file_input_keeps_the_stored_file(self):
+        # Control: without the checkbox ticked, an empty file input keeps the file.
+        for requires in self.DELETABLE:
+            with self.subTest(requires=requires):
+                self.assertEqual(self.submit(delete=False, requires=requires), self.STORED)
 
 
 # class TestAutocompleteWidget(unittest.TestCase):
