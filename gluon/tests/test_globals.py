@@ -1006,6 +1006,31 @@ class testFileUpload(unittest.TestCase):
         r = self._make_request(body)
         self.assertEqual(r.post_vars["upload"].file.read(), b"binary\x00content")
 
+    def _upload_with_type(self, header):
+        # One file part whose Content-Type header line is `header` (None: the part has no such header).
+        body = b"--" + self.BOUNDARY + b'\r\nContent-Disposition: form-data; name="f"; filename="x"\r\n'
+        if header is not None:
+            body += b"Content-Type: " + header.encode() + b"\r\n"
+        body += b"\r\ndata\r\n--" + self.BOUNDARY + b"--\r\n"
+        return self._make_request(body).post_vars["f"]
+
+    def test_file_upload_type_is_the_media_type(self):
+        # Apps tell a CSV from an Excel by `.type == "text/csv"` and refuse non-images by `.type.startswith("image/")`.
+        cases = {
+            "text/csv": "text/csv",
+            "text/csv; charset=UTF-8": "text/csv",  # parameters are not part of the type
+            "Text/CSV": "text/csv",  # media types are case-insensitive, and apps compare them in lowercase
+            "image/png": "image/png",
+            "application/vnd.ms-excel": "application/vnd.ms-excel",
+            None: "text/plain",  # cgi's default for a part that names no type
+        }
+        for header, expected in cases.items():
+            with self.subTest(header=header):
+                self.assertEqual(self._upload_with_type(header).type, expected)
+
+    def test_file_upload_name_is_the_field_name(self):
+        self.assertEqual(self._upload_with_type("text/csv").name, "f")
+
     def test_file_upload_with_text_field(self):
         body = self._build_multipart(
             fields={"description": "my description"},
