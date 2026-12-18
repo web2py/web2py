@@ -6,6 +6,7 @@
 import hashlib
 import hmac
 import os
+import re
 import shutil
 import unittest
 from unittest.mock import patch
@@ -189,6 +190,27 @@ class TestContribs(unittest.TestCase):
             render("@{component:a=1,b='x'}", environment=dict(component=component)),
             "<p>a=1 b='x'</p>",
         )
+
+    def test_markmin2latex_list(self):
+        from gluon.contrib.markmin.markmin2latex import render
+
+        # As in markmin2html, "-" lines are an unordered list and "+" lines an ordered one;
+        # consecutive lines with the same marker form one list, and a change of marker starts another.
+        cases = [
+            ("- a\n- b\n- c", [("itemize", ["a", "b", "c"])]),
+            ("+ a\n+ b\n+ c", [("enumerate", ["a", "b", "c"])]),
+            ("- a\n- b\n+ c\n+ d", [("itemize", ["a", "b"]), ("enumerate", ["c", "d"])]),
+            ("+ a\n- b", [("enumerate", ["a"]), ("itemize", ["b"])]),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                body = render(text)[0]
+                lists = [
+                    (env, items.split("\\item")[1:])
+                    for env, items in re.findall(r"\\begin\{(\w+)\}(.*?)\\end\{\1\}", body, re.S)
+                ]
+                lists = [(env, [item.strip() for item in items]) for env, items in lists]
+                self.assertEqual(lists, expected, body)
 
     def test_autolinks_rejects_unsafe_url_schemes(self):
         from gluon.contrib import autolinks
