@@ -35,7 +35,7 @@ def deploy():
 
         ignore_apps = [
             item for item in apps if not item in form.vars.applications]
-        regex = re.compile('\(applications/\(.*')
+        regex = re.compile(r'\(applications/\(.*')
         w2p_origin = os.getcwd()
         osrepo = form.vars.osrepo
         osname = form.vars.osname

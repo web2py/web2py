@@ -20,13 +20,13 @@ def login():
 @service.jsonrpc
 def list_apps():
     "list installed applications"
-    regex = re.compile('^\w+$')
+    regex = re.compile(r'^\w+$')
     apps = [f for f in os.listdir(apath(r=request)) if regex.match(f)]
     return apps
 
 
 @service.jsonrpc
-def list_files(app, pattern='.*\.py$'):
+def list_files(app, pattern=r'.*\.py$'):
     files = listdir(safe_apath('%s/' % app, r=request), pattern)
     return [x.replace('\\', '/') for x in files]
 

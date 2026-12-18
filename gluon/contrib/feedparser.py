@@ -278,7 +278,7 @@ else:
             # Overriding the built-in sgmllib.endbracket regex allows the
             # parser to find angle brackets embedded in element attributes.
             self.endbracket = re.compile(
-                """([^'"<>]|"[^"]*"(?=>|/|\s|\w+=)|'[^']*'(?=>|/|\s|\w+=))*(?=[<>])|.*?(?=[<>])"""
+                r"""([^'"<>]|"[^"]*"(?=>|/|\s|\w+=)|'[^']*'(?=>|/|\s|\w+=))*(?=[<>])|.*?(?=[<>])"""
             )
 
         def search(self, target, index=0):
@@ -1112,7 +1112,7 @@ class _FeedParserMixin:
                     # converted from `?a=1&b=2` to `?a=1&b;=2` as if they're
                     # unhandled character references. fix this special case.
                     output = output.replace("&amp;", "&")
-                    output = re.sub("&([A-Za-z0-9_]+);", "&\g<1>", output)
+                    output = re.sub("&([A-Za-z0-9_]+);", r"&\g<1>", output)
                     self.entries[-1][element] = output
                     if output:
                         self.entries[-1]["links"][-1]["href"] = output
@@ -1138,7 +1138,7 @@ class _FeedParserMixin:
             context[element] = output
             if element == "link":
                 # fix query variables; see above for the explanation
-                output = re.sub("&([A-Za-z0-9_]+);", "&\g<1>", output)
+                output = re.sub("&([A-Za-z0-9_]+);", r"&\g<1>", output)
                 context[element] = output
                 context["links"][-1]["href"] = output
             elif self.incontent:
@@ -1174,7 +1174,7 @@ class _FeedParserMixin:
     @staticmethod
     def lookslikehtml(s):
         # must have a close tag or an entity reference to qualify
-        if not (re.search(r"</(\w+)>", s) or re.search("&#?\w+;", s)):
+        if not (re.search(r"</(\w+)>", s) or re.search(r"&#?\w+;", s)):
             return
 
         # all tags must be in a restricted subset of valid HTML tags
@@ -2990,8 +2990,8 @@ class _HTMLSanitizer(_BaseHTMLProcessor):
     )
 
     valid_css_values = re.compile(
-        "^(#[0-9a-f]+|rgb\(\d+%?,\d*%?,?\d*%?\)?|"
-        + "\d{0,2}\.?\d{0,2}(cm|em|ex|in|mm|pc|pt|px|%|,|\))?)$"
+        r"^(#[0-9a-f]+|rgb\(\d+%?,\d*%?,?\d*%?\)?|"
+        + r"\d{0,2}\.?\d{0,2}(cm|em|ex|in|mm|pc|pt|px|%|,|\))?)$"
     )
 
     mathml_elements = set(
@@ -3453,16 +3453,16 @@ class _HTMLSanitizer(_BaseHTMLProcessor):
 
         # gauntlet
         if not re.match(
-            """^([:,;#%.\sa-zA-Z0-9!]|\w-\w|'[\s\w]+'|"[\s\w]+"|\([\d,\s]+\))*$""",
+            r"""^([:,;#%.\sa-zA-Z0-9!]|\w-\w|'[\s\w]+'|"[\s\w]+"|\([\d,\s]+\))*$""",
             style,
         ):
             return ""
         # This replaced a regexp that used re.match and was prone to pathological back-tracking.
-        if re.sub("\s*[-\w]+\s*:\s*[^:;]*;?", "", style).strip():
+        if re.sub(r"\s*[-\w]+\s*:\s*[^:;]*;?", "", style).strip():
             return ""
 
         clean = []
-        for prop, value in re.findall("([-\w]+)\s*:\s*([^:;]*)", style):
+        for prop, value in re.findall(r"([-\w]+)\s*:\s*([^:;]*)", style):
             if not value:
                 continue
             if prop.lower() in self.acceptable_css_properties:
@@ -3925,11 +3925,11 @@ _korean_am = "\uc624\uc804"  # bfc0 c0fc in euc-kr
 _korean_pm = "\uc624\ud6c4"  # bfc0 c8c4 in euc-kr
 
 _korean_onblog_date_re = re.compile(
-    "(\d{4})%s\s+(\d{2})%s\s+(\d{2})%s\s+(\d{2}):(\d{2}):(\d{2})"
+    r"(\d{4})%s\s+(\d{2})%s\s+(\d{2})%s\s+(\d{2}):(\d{2}):(\d{2})"
     % (_korean_year, _korean_month, _korean_day)
 )
 _korean_nate_date_re = re.compile(
-    "(\d{4})-(\d{2})-(\d{2})\s+(%s|%s)\s+(\d{,2}):(\d{,2}):(\d{,2})"
+    r"(\d{4})-(\d{2})-(\d{2})\s+(%s|%s)\s+(\d{,2}):(\d{,2}):(\d{,2})"
     % (_korean_am, _korean_pm)
 )
 
@@ -4020,7 +4020,7 @@ _greek_wdays = {
 }
 
 _greek_date_format_re = re.compile(
-    "([^,]+),\s+(\d{2})\s+([^\s]+)\s+(\d{4})\s+(\d{2}):(\d{2}):(\d{2})\s+([^\s]+)"
+    r"([^,]+),\s+(\d{2})\s+([^\s]+)\s+(\d{4})\s+(\d{2}):(\d{2}):(\d{2})\s+([^\s]+)"
 )
 
 
@@ -4066,7 +4066,7 @@ _hungarian_months = {
 }
 
 _hungarian_date_format_re = re.compile(
-    "(\d{4})-([^-]+)-(\d{,2})T(\d{,2}):(\d{2})((\+|-)(\d{,2}:\d{2}))"
+    r"(\d{4})-([^-]+)-(\d{,2})T(\d{,2}):(\d{2})((\+|-)(\d{,2}:\d{2}))"
 )
 
 
@@ -4438,7 +4438,7 @@ RE_XML_DECLARATION = re.compile(r"^<\?xml[^>]*?>")
 
 # Capture the value of the XML processing instruction's encoding attribute.
 # Example: <?xml version="1.0" encoding="utf-8"?>
-RE_XML_PI_ENCODING = re.compile(_s2bytes("^<\?.*encoding=['\"](.*?)['\"].*\?>"))
+RE_XML_PI_ENCODING = re.compile(_s2bytes(r"^<\?.*encoding=['\"](.*?)['\"].*\?>"))
 
 
 def convert_to_utf8(http_headers, data):
@@ -4695,7 +4695,7 @@ RE_DOCTYPE_PATTERN = re.compile(_s2bytes(r"^\s*<!DOCTYPE([^>]*?)>"), re.MULTILIN
 # Example: cubed "&#179;"
 # Example: copyright "(C)"
 # Forbidden: explode1 "&explode2;&explode2;"
-RE_SAFE_ENTITY_PATTERN = re.compile(_s2bytes('\s+(\w+)\s+"(&#\w+;|[^&"]*)"'))
+RE_SAFE_ENTITY_PATTERN = re.compile(_s2bytes(r'\s+(\w+)\s+"(&#\w+;|[^&"]*)"'))
 
 
 def replace_doctype(data):
@@ -4707,7 +4707,7 @@ def replace_doctype(data):
 
     # Divide the document into two groups by finding the location
     # of the first element that doesn't begin with '<?' or '<!'.
-    start = re.search(_s2bytes("<\w"), data)
+    start = re.search(_s2bytes(r"<\w"), data)
     start = start and start.start() or -1
     head, data = data[: start + 1], data[start + 1 :]
 

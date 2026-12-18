@@ -92,7 +92,7 @@ class RPXAccount(object):
 
             if auth_info["stat"] == "ok":
                 self.profile = auth_info["profile"]
-                provider = re.sub("[^\w\-]", "", self.profile["providerName"])
+                provider = re.sub(r"[^\w\-]", "", self.profile["providerName"])
                 user = self.mappings.get(provider, self.mappings.default)(self.profile)
                 return user
             elif self.on_login_failure:

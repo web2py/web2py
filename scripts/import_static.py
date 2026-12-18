@@ -8,11 +8,11 @@ import glob
 import shutil
 import re
 
-regex_link = re.compile("""(href|src)\s*=\s*("|')(.+?)("|')""")
+regex_link = re.compile(r"""(href|src)\s*=\s*("|')(.+?)("|')""")
 
 
 def getname(filename):
-    return re.compile("\W").sub("", filename.split("/")[-1].rsplit(".", 1)[0])
+    return re.compile(r"\W").sub("", filename.split("/")[-1].rsplit(".", 1)[0])
 
 
 def make_controller(html_files):

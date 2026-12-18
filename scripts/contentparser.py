@@ -55,7 +55,7 @@ if __name__ == '__main__':
         path = sys.argv[1]
     except:
         path = 'contenttype.py'
-    vregex = re.compile('database version (?P<version>.+?)\.?\n')
+    vregex = re.compile(r'database version (?P<version>.+?)\.?\n')
     sys.stdout.write('Checking contenttype.py database version:')
     sys.stdout.flush()
     try:
@@ -73,7 +73,7 @@ if __name__ == '__main__':
     sys.stdout.flush()
     try:
         search = re.search(
-            '(?P<url>http://freedesktop.org/.+?/shared-mime-info-(?P<version>.+?)\.tar\.(?P<type>[gb]z2?))',
+            r'(?P<url>http://freedesktop.org/.+?/shared-mime-info-(?P<version>.+?)\.tar\.(?P<type>[gb]z2?))',
             urllib.urlopen('http://www.freedesktop.org/wiki/Software/shared-mime-info').read())
         url = search.group('url')
         assert url is not None
@@ -94,7 +94,7 @@ if __name__ == '__main__':
         exit()
     sys.stdout.write('\nDownloading new database:')
     sys.stdout.flush()
-    fregex = re.compile('^.*/freedesktop\.org\.xml$')
+    fregex = re.compile(r'^.*/freedesktop\.org\.xml$')
     try:
         io = StringIO()
         io.write(urllib.urlopen(url).read())

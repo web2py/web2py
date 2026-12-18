@@ -66,7 +66,7 @@ def recursive_zip(zipf, directory, folder=""):
 # read web2py version from VERSION file
 web2py_version_line = readlines_file("VERSION")[0]
 # use regular expression to get just the version number
-v_re = re.compile("[0-9]+\.[0-9]+\.[0-9]+")
+v_re = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 web2py_version = v_re.search(web2py_version_line).group(0)
 
 # Python base version

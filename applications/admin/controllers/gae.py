@@ -43,14 +43,14 @@ class EXISTS(object):
 
 
 def deploy():
-    regex = re.compile('^\w+$')
+    regex = re.compile(r'^\w+$')
     apps = sorted(
         file for file in os.listdir(apath(r=request)) if regex.match(file))
     form = SQLFORM.factory(
         Field('appcfg', default=GAE_APPCFG, label=T('Path to appcfg.py'),
               requires=EXISTS(error_message=T('file not found'))),
         Field('google_application_id', requires=IS_MATCH(
-            '[\w\-]+'), label=T('Google Application Id')),
+            r'[\w\-]+'), label=T('Google Application Id')),
         Field('applications', 'list:string',
               requires=IS_IN_SET(apps, multiple=True),
               label=T('web2py apps to deploy')),
@@ -64,7 +64,7 @@ def deploy():
             pass
         ignore_apps = [item for item in apps
                        if not item in form.vars.applications]
-        regex = re.compile('\(applications/\(.*')
+        regex = re.compile(r'\(applications/\(.*')
         yaml = apath('../app.yaml', r=request)
         if not os.path.exists(yaml):
             example = apath('../app.example.yaml', r=request)

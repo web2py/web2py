@@ -1881,7 +1881,7 @@ class TestRouter(unittest.TestCase):
     def test_router_static_path(self):
         """
         Test validation of static paths
-        Stock pattern: file_match = r'([-+=@$%\w]+[./]?)+$'
+        Stock pattern: file_match = r'([-+=@$%\\w]+[./]?)+$'
 
         """
         load(rdict=dict())

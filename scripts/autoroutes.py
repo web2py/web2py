@@ -65,17 +65,17 @@ def auto_in(apps):
             path = path[:-1]
         app = path.split("/")[1]
         routes += [
-            (".*:https?://(.*\.)?%s:$method /" % domain, "%s" % path),
+            (r".*:https?://(.*\.)?%s:$method /" % domain, "%s" % path),
             (
-                ".*:https?://(.*\.)?%s:$method /static/$anything" % domain,
+                r".*:https?://(.*\.)?%s:$method /static/$anything" % domain,
                 "/%s/static/$anything" % app,
             ),
             (
-                ".*:https?://(.*\.)?%s:$method /appadmin/$anything" % domain,
+                r".*:https?://(.*\.)?%s:$method /appadmin/$anything" % domain,
                 "/%s/appadmin/$anything" % app,
             ),
             (
-                ".*:https?://(.*\.)?%s:$method /$anything" % domain,
+                r".*:https?://(.*\.)?%s:$method /$anything" % domain,
                 "%s/$anything" % path,
             ),
         ]
