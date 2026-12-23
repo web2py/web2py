@@ -499,7 +499,7 @@ def upgrade(request, url="http://web2py.com"):
     full_url = url + "/examples/static/web2py_%s.zip" % version_type
     filename = abspath("web2py_%s_downloaded.zip" % version_type)
     try:
-        write_file(filename, urlopen(full_url).read(), "wb")
+        write_file(filename, urllib.request.urlopen(full_url).read(), "wb")
     except Exception as e:
         return False, e
     try:

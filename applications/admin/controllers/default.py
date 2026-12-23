@@ -457,12 +457,13 @@ def pack_custom():
                 filename = app_pack(app, request, raise_ex=True, filenames=files)
             except Exception as e:
                 filename = None
+                error = e
             if filename:
                 response.headers['Content-Type'] = 'application/w2p'
                 response.headers['Content-Disposition'] = content_disposition_header(fname)
                 return safe_read(filename, 'rb')
             else:
-                session.flash = T('internal error: %s', e)
+                session.flash = T('internal error: %s', error)
                 redirect(URL(args=request.args))
         else:
             return pack_exe(app, base, files)

@@ -862,7 +862,7 @@ def parse_args(parser, cli_args, deprecated_opts, integer_log_level, namespace=N
     if options.soft_cron and not options.with_cron:
         die("--soft_cron requires -Y/--with_cron", exit_status=2)
     if options.shell:
-        for o, os in dict(
+        for o, flag in dict(
             with_scheduler="-X/--with_scheduler",
             schedulers="-K/--scheduler",
             with_cron="-Y/--with_cron",
@@ -871,17 +871,17 @@ def parse_args(parser, cli_args, deprecated_opts, integer_log_level, namespace=N
             run_system_tests="--run_system_tests",
         ).items():
             if getattr(options, o):
-                die("-S/--shell and %s are conflicting options" % os, exit_status=2)
+                die("-S/--shell and %s are conflicting options" % flag, exit_status=2)
     if options.bpython and options.plain:
         die("-B/--bpython and -P/--plain are conflicting options", exit_status=2)
     if options.cron_run:
-        for o, os in dict(
+        for o, flag in dict(
             with_cron="-Y/--with_cron",
             run_doctests="-T/--run_doctests",
             run_system_tests="--run_system_tests",
         ).items():
             if getattr(options, o):
-                die("-C/--cron_run and %s are conflicting options" % os, exit_status=2)
+                die("-C/--cron_run and %s are conflicting options" % flag, exit_status=2)
     if options.run_doctests and options.run_system_tests:
         die(
             "-T/--run_doctests and --run_system_tests are conflicting options",
