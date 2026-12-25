@@ -333,6 +333,7 @@ class Request(Storage):
         self.is_local = False
         self.global_settings = settings.global_settings
         self._uuid = None
+        self.multipart_part_limit = global_settings.multipart_part_limit
 
     def parse_get_vars(self):
         """Takes the QUERY_STRING and unpacks it to get_vars"""
@@ -408,6 +409,7 @@ class Request(Storage):
                             boundary,
                             content_length=content_length,
                             charset=charset,
+                            part_limit=self.multipart_part_limit,
                         )
                     )
                 else:

@@ -8,6 +8,9 @@ from unittest import mock
 
 from gluon import main
 
+from wsgiref.util import setup_testing_defaults
+
+from gluon.settings import global_settings
 
 class TestMain(unittest.TestCase):
     def test_save_password_random(self):
@@ -28,6 +31,62 @@ class TestMain(unittest.TestCase):
                     r'password="([^"]+)"\n', parameter_file.read()
                 ).group(1)
             self.assertNotEqual(stored_password, password_match.group(1))
+
+    def test_multipart_part_limit_configured_in_model(self):
+        with tempfile.TemporaryDirectory() as root:
+            app = os.path.join(root, "applications", "multipart_test")
+
+            for folder in ("models", "controllers", "views", "private"):
+                os.makedirs(os.path.join(app, folder))
+
+            model = os.path.join(app, "models", "00_config.py")
+            with open(model, "w", encoding="utf-8") as f:
+                f.write("request.multipart_part_limit = 256\n")
+
+            controller = os.path.join(app, "controllers", "default.py")
+            with open(controller, "w", encoding="utf-8") as f:
+                f.write(
+                    "def index():\n"
+                    "    return '%s:%s' % ("
+                    "len(request.post_vars), "
+                    "request.post_vars.get('_formname'))\n"
+                )
+
+            fields = {"f%d" % i: "v" for i in range(128)}
+            fields["_formname"] = "test_form"
+
+            boundary = "testboundary"
+            body = b"".join(
+                (
+                    f"--{boundary}\r\n"
+                    f'Content-Disposition: form-data; name="{name}"\r\n'
+                    f"\r\n{value}\r\n"
+                ).encode("utf-8")
+                for name, value in fields.items()
+            )
+            body += f"--{boundary}--\r\n".encode("utf-8")
+
+            environ = {
+                "REQUEST_METHOD": "POST",
+                "PATH_INFO": "/multipart_test/default/index",
+                "CONTENT_TYPE": (
+                    f"multipart/form-data; boundary={boundary}"
+                ),
+                "CONTENT_LENGTH": str(len(body)),
+                "wsgi.input": io.BytesIO(body),
+            }
+            setup_testing_defaults(environ)
+
+            respond = mock.Mock()
+
+            with mock.patch.dict(
+                global_settings, {"applications_parent": root}
+            ):
+                result = b"".join(main.wsgibase(environ, respond))
+
+            status, headers = respond.call_args.args
+            self.assertEqual(status.split()[0], "200")
+            self.assertEqual(result, b"129:test_form")
 
 
 if __name__ == "__main__":
