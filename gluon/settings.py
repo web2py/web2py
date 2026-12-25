@@ -49,3 +49,6 @@ global_settings.is_py2 = False
 # allow admin app for clients on trusted LAN when over plain http,
 # default is to allow only from localhost or when serving https
 # global_settings.trusted_lan_prefix = '192.168.0.'
+
+# Maximum number of parts in a multipart/form-data request.
+global_settings.multipart_part_limit = 128

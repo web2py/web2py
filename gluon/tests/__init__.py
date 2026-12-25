@@ -15,6 +15,7 @@ from .test_globals import *
 from .test_html import *
 from .test_http import *
 from .test_languages import *
+from .test_main import *
 from .test_recfile import *
 from .test_redis import *
 from .test_router import *

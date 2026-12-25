@@ -1165,3 +1165,55 @@ class testFileUpload(unittest.TestCase):
         r = self._make_request_with_content_type(b"whatever", content_type)
         self.assertEqual(dict(r.post_vars), {})
         self.assertLess(time.time() - start, 5)
+
+    def test_large_multipart_form_preserves_all_fields(self):
+        original_limit = global_settings.multipart_part_limit
+        self.addCleanup(
+            setattr,
+            global_settings,
+            "multipart_part_limit",
+            original_limit,
+        )
+
+        global_settings.multipart_part_limit = 256
+
+        fields = {"f%d" % i: "v" for i in range(128)}
+        fields["_formname"] = "test_form"
+
+        body = self._build_multipart(fields=fields)
+        r = self._make_request(body)
+
+        self.assertEqual(len(r.post_vars), 129)
+        self.assertEqual(r.post_vars["_formname"], "test_form")
+
+    def test_default_multipart_part_limit(self):
+        fields = {"f%d" % i: "v" for i in range(129)}
+        r = self._make_request(self._build_multipart(fields=fields))
+
+        self.assertEqual(r.multipart_part_limit, 128)
+        self.assertEqual(len(r.post_vars), 128)
+        self.assertIn("f127", r.post_vars)
+        self.assertNotIn("f128", r.post_vars)
+
+    def test_request_multipart_part_limit(self):
+        fields = {"f%d" % i: "v" for i in range(128)}
+        fields["_formname"] = "test_form"
+
+        r = self._make_request(self._build_multipart(fields=fields))
+        r.multipart_part_limit = 256
+
+        self.assertEqual(len(r.post_vars), 129)
+        self.assertEqual(r.post_vars["_formname"], "test_form")
+
+    def test_multipart_part_limit_request_isolation(self):
+        fields = {"f%d" % i: "v" for i in range(129)}
+        body = self._build_multipart(fields=fields)
+
+        r1 = self._make_request(body)
+        r1.multipart_part_limit = 256
+
+        r2 = self._make_request(body)
+
+        self.assertEqual(len(r1.post_vars), 129)
+        self.assertEqual(len(r2.post_vars), 128)
+        self.assertEqual(global_settings.multipart_part_limit, 128)
