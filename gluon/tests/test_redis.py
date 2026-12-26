@@ -8,6 +8,7 @@ import pickle
 import unittest
 from datetime import datetime
 
+from gluon.dal import DAL
 from gluon.globals import Request, Response, Session, current
 from gluon.storage import Storage
 from gluon.utils import web2py_uuid
@@ -135,6 +136,52 @@ class TestRedis(unittest.TestCase):
             if tracked_keys:
                 redis.delete(*tracked_keys)
             redis.delete(all_keys)
+
+    def test_scheduler_workers_elect_a_ticker_and_take_orders(self):
+        import redis
+
+        # the scheduler looks up the replies with text keys
+        conn = redis.StrictRedis(host="localhost", decode_responses=True)
+        self.addCleanup(conn.close)
+        self.current.request.application = "scheduler_test_%s" % web2py_uuid()
+        all_keys = "w2p:rsched:%s:allkeys" % self.current.request.application
+        self.addCleanup(lambda: conn.delete(all_keys, *conn.smembers(all_keys)))
+        self.addCleanup(setattr, current, "_scheduler", getattr(current, "_scheduler", None))
+
+        def worker(name, group):
+            db = DAL("sqlite:memory")
+            self.addCleanup(db.close)
+            scheduler = RScheduler(
+                db, {"demo": lambda: None}, worker_name=name, group_names=[group], redis_conn=conn
+            )
+            in_pipeline(lambda pipe: scheduler.inner_send_heartbeat(0, pipe))
+            return scheduler
+
+        def in_pipeline(action):
+            with conn.pipeline() as pipe:
+                pipe.watch("SEND_HEARTBEAT")
+                result = action(pipe)
+                pipe.execute()
+                return result
+
+        first, second, busy = worker("first", "main"), worker("second", "reports"), worker("busy", "main")
+        groups = {name: w.group_names for name, w in first.get_workers().items()}
+        self.assertEqual(groups, {"first": ["main"], "second": ["reports"], "busy": ["main"]})
+        # nobody is elected yet, and a worker running a task leaves the role to a free one
+        busy.w_stats.status = "RUNNING"
+        self.assertFalse(in_pipeline(busy.being_a_ticker))
+        self.assertEqual(first.get_workers(only_ticker=True), {})
+        # the first free worker takes the role, and the next one respects it
+        self.assertTrue(in_pipeline(first.being_a_ticker))
+        self.assertFalse(in_pipeline(second.being_a_ticker))
+        self.assertEqual(list(second.get_workers(only_ticker=True)), ["first"])
+
+        # an order reaches only the workers of the group
+        first.set_worker_status(group_names=["reports"], action="DISABLED")
+        # an immediate task asks the ticker to assign tasks now
+        self.assertFalse(second.queue_task("demo", immediate=True)["errors"])
+        status = {name: w.status for name, w in first.get_workers().items()}
+        self.assertEqual(status, {"first": "PICK", "second": "DISABLED", "busy": "ACTIVE"})
 
     def test_0_redis_session(self):
         """Basic redis read-write"""
