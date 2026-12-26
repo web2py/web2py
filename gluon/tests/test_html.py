@@ -1045,17 +1045,18 @@ class TestBareHelpers(unittest.TestCase):
     def test_FORM(self):
         self.assertEqual(
             FORM("<>", _a="1", _b="2").xml(),
-            '<form a="1" b="2" enctype="multipart/form-data" method="post">&lt;&gt;</form>',
+            '<form a="1" action="" b="2" enctype="multipart/form-data" method="post">&lt;&gt;</form>',
         )
         # These 2 crash AppVeyor and Travis with: "ImportError: No YAML serializer available"
         # self.assertEqual(FORM('<>', _a='1', _b='2').as_yaml(),
-        #                  "accepted: null\nattributes: {_a: '1', _b: '2', _enctype: multipart/form-data, _method: post}\ncomponents: [<>]\nerrors: {}\nlatest: {}\nparent: null\nvars: {}\n")
+        #                  "accepted: null\nattributes: {_a: '1', _action: '', _b: '2', _enctype: multipart/form-data, _method: post}\ncomponents: [<>]\nerrors: {}\nlatest: {}\nparent: null\nvars: {}\n")
         # TODO check tags content
-        self.assertEqual(len(FORM("<>", _a="1", _b="2").as_xml()), 306)
+        self.assertEqual(len(FORM("<>", _a="1", _b="2").as_xml()), 325)
 
-    def test_FORM_action_is_written_only_when_given(self):
-        # Without one, browsers submit to the page itself, even if a GET form has not changed.
-        self.assertNotIn("action", FORM(INPUT(_name="q"), _method="get").xml())
+    def test_FORM_action_is_empty_unless_given(self):
+        # When empty, browsers submit to the page itself, even if a GET form has not changed,
+        # and the web2py.js of old apps still sends forms in components to the component.
+        self.assertIn('action=""', FORM(INPUT(_name="q"), _method="get").xml())
         self.assertIn('action="#"', FORM(_action="#").xml())
         self.assertIn('action="/a/c/f"', FORM(_action="/a/c/f").xml())
 
