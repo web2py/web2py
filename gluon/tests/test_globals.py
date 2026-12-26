@@ -431,7 +431,7 @@ class testResponse(unittest.TestCase):
     def test_enable_csp_sets_directives_without_default_src_fallback(self):
         # base-uri and form-action do not fall back to default-src, so a nonce
         # policy that omits them still permits an injected <base> to retarget
-        # every relative URL, including FORM's default action="#".
+        # every relative URL, including a form's action.
         response = Response()
         response.enable_csp()
         csp = response.headers["Content-Security-Policy"]
