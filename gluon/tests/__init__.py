@@ -27,3 +27,7 @@ from .test_tools import *
 from .test_utils import *
 from .test_web import *
 from .test_webservices import *
+
+# The star imports leave one module's fixtures here, and pytest would run them for the whole package.
+# unittest finds each module's own fixtures through its test classes, so it does not need these.
+del setUpModule, tearDownModule
