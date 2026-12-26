@@ -1054,8 +1054,7 @@ def edit_plurals():
         form = SPAN(plurals['__corrupted__'], _class='error')
         return dict(filename=filename, form=form)
 
-    keys = sorted(plurals.keys(), lambda x, y: cmp(
-        unicode(x, 'utf-8').lower(), unicode(y, 'utf-8').lower()))
+    keys = sorted(plurals, key=str.lower)
     tab_rows = []
     for key in keys:
         name = md5_hash(key)

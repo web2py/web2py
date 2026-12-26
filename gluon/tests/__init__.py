@@ -1,4 +1,5 @@
 import os
+from .test_admin_default import *
 from .test_appadmin import *
 from .test_authapi import *
 from .test_cache import *
