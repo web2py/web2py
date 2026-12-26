@@ -1000,7 +1000,7 @@ def issue_1485():
             ("task status completed", task_huge.scheduler_task.status == "COMPLETED"),
             ("task times_run is 1", task_huge.scheduler_task.times_run == 1),
             (
-                "result.get(" is ") the correct one",
+                "result.get() is the correct one",
                 task_huge.result == dict(res="a" * 99999),
             ),
         ]
@@ -1014,7 +1014,7 @@ def issue_1485():
             ),
             ("task times_run is 1", task_issue_1485.scheduler_task.times_run == 1),
             (
-                "result.get(" is ") the correct one",
+                "result.get() is the correct one",
                 task_issue_1485.result == "<span>abc</span>",
             ),
         ]
