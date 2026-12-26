@@ -6,6 +6,7 @@ import shutil
 import platform
 import time
 import base64
+import hashlib
 import os
 import io
 
@@ -38,7 +39,7 @@ def read_file(filename, b64=False):
     try:
         data = f.read()
         if not b64:
-            data = data.replace('\r', '')
+            data = data.decode('utf8').replace('\r', '')
         else:
             data = base64.b64encode(data)
     finally:
@@ -51,7 +52,7 @@ def write_file(filename, data, b64=False):
     f = open(safe_apath(filename, r=request), "wb")
     try:
         if not b64:
-            data = data.replace('\r\n', '\n').strip() + '\n'
+            data = (data.replace('\r\n', '\n').strip() + '\n').encode('utf8')
         else:
             data = base64.b64decode(data)
         f.write(data)
@@ -61,9 +62,9 @@ def write_file(filename, data, b64=False):
 
 @service.jsonrpc
 def hash_file(filename):
-    data = read_file(filename)
-    file_hash = md5_hash(data)
     path = safe_apath(filename, r=request)
+    with open(path, "rb") as f:  # as bytes, since binary files are hashed too
+        file_hash = hashlib.md5(f.read().replace(b'\r', b'')).hexdigest()
     saved_on = os.stat(path)[stat.ST_MTIME]
     size = os.path.getsize(path)
     return dict(saved_on=saved_on, file_hash=file_hash, size=size)
@@ -71,7 +72,7 @@ def hash_file(filename):
 
 @service.jsonrpc
 def install(app_name, filename, data, overwrite=True):
-    f = io.StringIO(base64.b64decode(data))
+    f = io.BytesIO(base64.b64decode(data))
     installed = app_install(app_name, f, request, filename,
                             overwrite=overwrite)
 
@@ -84,7 +85,7 @@ def attach_debugger(host='localhost', port=6000, authkey='secret password'):
     import gluon.debug
     from multiprocessing.connection import Listener
 
-    if isinstance(authkey, unicode):
+    if isinstance(authkey, str):
         authkey = authkey.encode('utf8')
 
     if not hasattr(gluon.debug, 'dbg_listener'):
