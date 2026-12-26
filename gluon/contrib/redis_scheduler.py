@@ -17,7 +17,6 @@ from json import dumps, loads
 
 from gluon.contrib.redis_utils import RWatchError
 from gluon.scheduler import *
-from gluon.scheduler import _decode_dict
 from gluon.storage import Storage
 from gluon.utils import web2py_uuid
 
@@ -201,7 +200,7 @@ class RScheduler(Scheduler):
                     first_heartbeat=self.dt2str(now),
                     last_heartbeat=self.dt2str(now),
                     group_names=dumps(self.group_names),
-                    is_ticker=False,
+                    is_ticker="False",  # redis-py refuses booleans
                     worker_stats=dumps(self.w_stats),
                 ),
             )
@@ -310,15 +309,15 @@ class RScheduler(Scheduler):
                 for worker in all_workers:
                     key = self._nkey("worker_status:%s" % worker["worker_name"])
                     if worker["worker_name"] == self.worker_name:
-                        r_server.hset(key, "is_ticker", True)
+                        r_server.hset(key, "is_ticker", "True")
                     else:
-                        r_server.hset(key, "is_ticker", False)
+                        r_server.hset(key, "is_ticker", "False")
                 logger.info("TICKER: I'm a ticker")
             else:
                 # giving up, only if I'm not alone
                 if len(all_active) > 1:
                     key = self._nkey("worker_status:%s" % (self.worker_name))
-                    r_server.hset(key, "is_ticker", False)
+                    r_server.hset(key, "is_ticker", "False")
                 else:
                     not_busy = True
             return not_busy
@@ -667,12 +666,12 @@ class RScheduler(Scheduler):
                 status=w.status,
                 first_heartbeat=self.str2date(w.first_heartbeat),
                 last_heartbeat=self.str2date(w.last_heartbeat),
-                group_names=loads(w.group_names, object_hook=_decode_dict),
+                group_names=loads(w.group_names),
                 is_ticker=w.is_ticker == "True" and True or False,
-                worker_stats=loads(w.worker_stats, object_hook=_decode_dict),
+                worker_stats=loads(w.worker_stats),
             )
         if only_ticker:
-            for k, v in all_workers.iteritems():
+            for k, v in all_workers.items():
                 if v["is_ticker"]:
                     return {k: v}
             return {}
@@ -699,7 +698,7 @@ class RScheduler(Scheduler):
             if worker_name in all_workers.keys():
                 workers = [worker_name]
         else:
-            for k, v in all_workers.iteritems():
+            for k, v in all_workers.items():
                 if v.status not in exclusion and set(group_names) & set(v.group_names):
                     workers.append(k)
         if limit and worker_name is None:
@@ -766,7 +765,7 @@ class RScheduler(Scheduler):
                 r_server = self.r_server
                 ticker = self.get_workers(only_ticker=True)
                 if ticker.keys():
-                    ticker = ticker.keys()[0]
+                    ticker = list(ticker)[0]
                     with r_server.pipeline() as pipe:
                         while True:
                             try:
