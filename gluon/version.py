@@ -1,1 +1,1 @@
-VERSION = "3.4.1-stable+timestamp.2026.11.07.12.18.32"
+VERSION = "3.4.2-stable+timestamp.2026.12.26.14.35.36"
