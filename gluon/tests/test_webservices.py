@@ -2,14 +2,20 @@
 # -*- coding: utf-8 -*-
 
 """
-    Unit tests for the admin webservices controller path containment
+    Unit tests for the admin webservices controller
 """
 
 import base64
+import hashlib
+import io
+import json
 import os
 import shutil
+import stat
+import tarfile
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -18,7 +24,7 @@ from gluon.http import HTTP
 from gluon.restricted import compile2, restricted
 
 
-class TestWebservicesPathContainment(unittest.TestCase):
+class WebservicesTestCase(unittest.TestCase):
     def setUp(self):
         from gluon.globals import Request, Response, Session, current
 
@@ -46,6 +52,8 @@ class TestWebservicesPathContainment(unittest.TestCase):
         restricted(compile2(_read_source(filename), filename), self.env,
                    layer=filename)
 
+
+class TestWebservicesPathContainment(WebservicesTestCase):
     def test_read_file_rejects_escape(self):
         read_file = self.env["read_file"]
         with self.assertRaises(HTTP):
@@ -76,6 +84,82 @@ class TestWebservicesPathContainment(unittest.TestCase):
         finally:
             if os.path.exists(escaped):
                 os.unlink(escaped)
+
+
+class TestWebservicesTextAndBytes(WebservicesTestCase):
+    """Files travel inside JSON as text, or as base64 when binary"""
+
+    def setUp(self):
+        super().setUp()
+        self.env["stat"] = stat  # admin's models import it
+        self.name = "admin/_ws_text_test.tmp"
+        self.path = os.path.join(self.apps_root, *self.name.split("/"))
+        self.addCleanup(lambda: os.path.exists(self.path) and os.unlink(self.path))
+
+    def call(self, method, *params):
+        body = json.dumps({"id": 1, "method": method, "params": params})
+        self.env["request"]._body = io.BytesIO(body.encode("utf8"))
+        reply = json.loads(self.env["service"].serve_jsonrpc())
+        self.assertIsNone(reply["error"])
+        return reply["result"]
+
+    def save(self, data):
+        with open(self.path, "wb") as f:
+            f.write(data)
+
+    def saved(self):
+        with open(self.path, "rb") as f:
+            return f.read()
+
+    def test_write_file_saves_utf8_with_unix_newlines(self):
+        self.call("write_file", self.name, "a = 'ñ€'\r\nb = 2\r\n\r\n")
+        self.assertEqual(self.saved(), "a = 'ñ€'\nb = 2\n".encode("utf8"))
+
+    def test_read_file_returns_text_without_carriage_returns(self):
+        self.save("a = 'ñ€'\r\n".encode("utf8"))
+        self.assertEqual(self.call("read_file", self.name), "a = 'ñ€'\n")
+
+    def test_binary_file_survives_base64_both_ways(self):
+        data = b"\x89PNG\r\n\x00\xff"
+        self.call("write_file", self.name, base64.b64encode(data).decode(), True)
+        self.assertEqual(self.saved(), data)
+        self.assertEqual(base64.b64decode(self.call("read_file", self.name, True)), data)
+
+    def test_hash_file_ignores_carriage_returns_and_takes_any_content(self):
+        for data, hashed in (("ñ\r\n".encode("utf8"), "ñ\n".encode("utf8")),
+                             (b"\x89PNG\r\n\x00\xff", b"\x89PNG\n\x00\xff"),
+                             (b"", b"")):
+            with self.subTest(data=data):
+                self.save(data)
+                info = self.call("hash_file", self.name)
+                self.assertEqual(info["file_hash"], hashlib.md5(hashed).hexdigest())
+                self.assertEqual(info["size"], len(data))
+
+    def test_install_unpacks_a_base64_package(self):
+        app = "_ws_install_test"
+        folder = os.path.join(self.apps_root, app)
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        source = b"def index(): return 'installed'\n"
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode="w:gz") as tar:
+            info = tarfile.TarInfo("controllers/default.py")
+            info.size = len(source)
+            tar.addfile(info, io.BytesIO(source))
+        self.assertTrue(self.call("install", app, app + ".w2p",
+                                  base64.b64encode(packed.getvalue()).decode()))
+        with open(os.path.join(folder, "controllers", "default.py"), "rb") as f:
+            self.assertEqual(f.read(), source)
+
+    def test_attach_debugger_listens_with_a_bytes_key(self):
+        # a stand-in, since importing gluon.debug turns debugging on for the whole process
+        debug = types.ModuleType("gluon.debug")
+        with mock.patch.dict("sys.modules", {"gluon.debug": debug}), \
+                mock.patch("gluon.debug", debug, create=True), \
+                mock.patch("gluon.contrib.dbg.Qdb"), \
+                mock.patch("multiprocessing.connection.Listener") as listener:
+            self.assertTrue(self.call("attach_debugger", "localhost", 6000, "contraseña"))
+        listener.assert_called_once_with(
+            ("localhost", 6000), authkey="contraseña".encode("utf8"))
 
 
 class TestWebservicesLoginLockout(unittest.TestCase):
