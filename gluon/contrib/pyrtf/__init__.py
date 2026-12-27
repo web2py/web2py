@@ -1,4 +1,4 @@
-from io import BytesIO
+from io import StringIO
 
 from .Constants import PY2
 from .Elements import *
@@ -8,7 +8,7 @@ from .Styles import *
 
 
 def dumps(doc):
-    s = BytesIO()
+    s = StringIO()
     r = Renderer()
     r.Write(doc, s)
     return s.getvalue()
