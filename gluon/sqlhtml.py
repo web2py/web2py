@@ -2251,18 +2251,15 @@ class SQLFORM(FORM):
             elif self.table._db._uri:
                 if record_id:
                     self.vars.id = self.record[self.id_field_name]
-                    if fields:
-                        # Remove fields that haven't changed.
-                        fields = {
-                            name: value
-                            for name, value in fields.items()
-                            if self.record.get(name) != value
-                        }
-                        # update only if something has changed
-                        if fields:
-                            self.table._db(
-                                self.table._id == self.record[self.id_field_name]
-                            ).update(**fields)
+                    # Update only if something has changed, but pass every field:
+                    # computed fields and callbacks may need the unchanged ones.
+                    if any(
+                        self.record.get(name) != value
+                        for name, value in fields.items()
+                    ):
+                        self.table._db(
+                            self.table._id == self.record[self.id_field_name]
+                        ).update(**fields)
                 else:
                     self.vars.id = self.table.insert(**fields)
 
