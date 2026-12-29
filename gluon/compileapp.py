@@ -424,9 +424,10 @@ def build_environment(request, response, session, store_current=True):
     )
     c = environment["cache"] = Cache(request)
 
-    # configure the validator to use the t translator
+    # all threads share this attribute, so it must look up the T of its own thread;
+    # a thread that serves no request has no current.T
     Validator.translator = staticmethod(
-        lambda text: None if text is None else str(T(text))
+        lambda text: None if text is None else str(getattr(current, "T", T)(text))
     )
 
     if store_current:

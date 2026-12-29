@@ -2,12 +2,15 @@
 
 """ Unit tests for compileapp.py """
 
+import datetime
 import os
 import shutil
 from io import BytesIO
 import tempfile
+import threading
 import unittest
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from gluon.admin import (
@@ -19,10 +22,16 @@ from gluon.admin import (
     plugin_install,
     safe_deposit_path,
 )
-from gluon.compileapp import TEST_CODE, compile_application, remove_compiled_application
+from gluon.compileapp import (
+    TEST_CODE,
+    build_environment,
+    compile_application,
+    remove_compiled_application,
+)
 from gluon.fileutils import create_app, w2p_pack, w2p_unpack
-from gluon.globals import Request
+from gluon.globals import Request, Response, Session
 from gluon.main import global_settings
+from gluon.validators import IS_DATE, Validator
 
 test_app_name = "_test_compileapp"
 test_app2_name = "_test_compileapp_admin"
@@ -98,6 +107,74 @@ class TestAdminPaths(unittest.TestCase):
         self.assertFalse(result)
         deposit_path = safe_deposit_path(request, "web2py.plugin.safe.w2p")
         self.assertFalse(os.path.exists(deposit_path))
+
+
+class TestValidatorLanguage(unittest.TestCase):
+    """Validators use the language of their own request, whatever other threads serve"""
+
+    DAY = datetime.date(2026, 11, 30)
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder)
+        os.mkdir(os.path.join(self.folder, "languages"))
+        for language, date_format in (("en", "%Y-%m-%d"), ("es", "%d/%m/%Y")):
+            texts = {
+                "!langcode!": language,
+                "!langname!": language,
+                "%Y-%m-%d": date_format,
+            }
+            path = os.path.join(self.folder, "languages", language + ".py")
+            with open(path, "w", encoding="utf8") as f:
+                f.write(repr(texts))
+        # every request replaces it, so the other tests get theirs back
+        translator = Validator.__dict__["translator"]
+        self.addCleanup(setattr, Validator, "translator", translator)
+
+    def _start_request(self, language):
+        request = Request(env={})
+        request.folder = self.folder
+        request.env.http_accept_language = language
+        build_environment(request, Response(), Session())
+
+    def _date_during_another_request(self, language, other):
+        """The date a request shows when another one starts before it builds IS_DATE"""
+        started, other_started = threading.Event(), threading.Event()
+
+        def request():
+            self._start_request(language)
+            started.set()
+            self.assertTrue(other_started.wait(10))
+            return IS_DATE().formatter(self.DAY)
+
+        def other_request():
+            self.assertTrue(started.wait(10))
+            self._start_request(other)
+            other_started.set()
+
+        with ThreadPoolExecutor(2) as pool:
+            shown = pool.submit(request)
+            pool.submit(other_request).result()
+            return shown.result()
+
+    def test_each_request_keeps_its_own_language(self):
+        # a Spanish page writes the day first, and an English one the year
+        self.assertEqual(self._date_during_another_request("es", "en"), "30/11/2026")
+        self.assertEqual(self._date_during_another_request("en", "es"), "2026-11-30")
+
+    def test_same_language_in_both_requests(self):
+        self.assertEqual(self._date_during_another_request("es", "es"), "30/11/2026")
+
+    def test_thread_started_by_a_page_can_build_validators(self):
+        # such a thread serves no request, so it takes the language of the page
+        def page():
+            self._start_request("es")
+            with ThreadPoolExecutor(1) as own_thread:
+                shown = own_thread.submit(lambda: IS_DATE().formatter(self.DAY))
+                return shown.result()
+
+        with ThreadPoolExecutor(1) as pool:
+            self.assertEqual(pool.submit(page).result(), "30/11/2026")
 
 
 class TestPack(unittest.TestCase):
