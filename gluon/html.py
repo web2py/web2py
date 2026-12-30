@@ -2782,11 +2782,12 @@ def embed64(filename=None, file=None, data=None, extension="image/gif"):
         data: if provided, uses the provided data
     """
 
-    if filename and os.path.exists(file):
-        fp = open(filename, "rb")
-        data = fp.read()
-        fp.close()
-    data = base64.b64encode(data)
+    if filename and os.path.exists(filename):
+        with open(filename, "rb") as fp:
+            data = fp.read()
+    elif file is not None:
+        data = file.read()
+    data = base64.b64encode(data).decode("ascii")
     return "data:%s;base64,%s" % (extension, data)
 
 
