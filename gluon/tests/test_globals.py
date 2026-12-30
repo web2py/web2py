@@ -107,6 +107,22 @@ class testRequest(unittest.TestCase):
 
         self.assertEqual(ignore_rest(), "127.0.0.1")
 
+    def test_vars_does_not_change_get_vars(self):
+        body = b"a=3&b=4&c=5&c=6"
+        r = Request(
+            {
+                "request_method": "POST",
+                "query_string": "a=1&a=2&b=1",
+                "CONTENT_TYPE": "application/x-www-form-urlencoded",
+                "CONTENT_LENGTH": str(len(body)),
+                "wsgi.input": BytesIO(body),
+            }
+        )
+        self.assertEqual(r.vars, {"a": ["1", "2", "3"], "b": ["1", "4"], "c": ["5", "6"]})
+        self.assertEqual(r.get_vars, {"a": ["1", "2"], "b": "1"})
+        self.assertEqual(r.post_vars, {"a": "3", "b": "4", "c": ["5", "6"]})
+        r.body.close()
+
 
 class testResponse(unittest.TestCase):
     # port from python 2.7, needed for 2.5 and 2.6 tests
