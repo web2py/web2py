@@ -66,17 +66,12 @@ import logging.config
 # do not need fancy graphical loggers when served by handler
 # (e.g. apache + mod_wsgi), speed up execution
 if not global_settings.web2py_runtime_handler:
-    # attention!, the import Tkinter in messageboxhandler, changes locale ...
     import gluon.messageboxhandler
 
     # This needed to prevent exception on Python 2.5:
     # NameError: name 'gluon' is not defined
     # See http://bugs.python.org/issue1436
     logging.gluon = gluon
-    # so we must restore it! Thanks ozancag
-    import locale
-
-    locale.setlocale(locale.LC_CTYPE, "C")  # IMPORTANT, web2py requires locale "C"
 
 try:
     logging.config.fileConfig(abspath("logging.conf"))
