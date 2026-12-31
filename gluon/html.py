@@ -2503,7 +2503,7 @@ class FORM(DIV):
 
         def sanitizer(obj):
             if isinstance(obj, dict):
-                for k in obj.keys():
+                for k in list(obj.keys()):
                     if any([unsafe in str(k).upper() for unsafe in UNSAFE]):
                         # erease unsafe pair
                         obj.pop(k)
@@ -2522,7 +2522,7 @@ class FORM(DIV):
             if flat:
                 if type(obj) in SERIALIZABLE:
                     if isinstance(newobj, (dict, Storage)):
-                        for k in newobj:
+                        for k in list(newobj.keys()):
                             newk = flatten(k)
                             newobj[newk] = flatten(newobj[k])
                             if k != newk:
