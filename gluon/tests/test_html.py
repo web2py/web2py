@@ -6,7 +6,9 @@
 """
 
 import io
+import os
 import re
+import tempfile
 import unittest
 from html.parser import HTMLParser
 
@@ -19,7 +21,7 @@ from gluon.html import (ASSIGNJS, BEAUTIFY, BODY, BR, BUTTON, CAT, CENTER,
                         SPAN, STRONG, STYLE, TABLE, TAG, TBODY, TD, TEXTAREA,
                         TFOOT, TH, THEAD, TITLE, TR, TT, UL, URL, XHTML, XML,
                         A, B, I, P, SAFEJSON, SafeString, TAG_pickler, TAG_unpickler, XML_pickle,
-                        XML_unpickle, truncate_string, verifyURL,
+                        XML_unpickle, embed64, truncate_string, verifyURL,
                         web2pyHTMLParser, xmlescape)
 from gluon.storage import Storage
 from gluon.globals import current, Request, Response
@@ -1114,7 +1116,21 @@ class TestBareHelpers(unittest.TestCase):
             '<select class="web2py-menu web2py-menu-vertical" onchange="window.location=this.value"><option value="/welcome/default/index">Home</option><option value="/welcome/default/func_one">Item 1</option><option value="/welcome/default/func_two">Item 2</option><option value="/welcome/default/func_three">Item 3</option><option value="/welcome/default/func_four">Item 4</option></select>',
         )
 
-    # TODO: def test_embed64(self):
+    def test_embed64(self):
+        expected = "data:image/gif;base64,YWJj"
+        self.assertEqual(embed64(data=b"abc"), expected)
+        self.assertEqual(embed64(file=io.BytesIO(b"abc")), expected)
+        fd, path = tempfile.mkstemp()
+        try:
+            os.write(fd, b"abc")
+            os.close(fd)
+            self.assertEqual(embed64(filename=path), expected)
+        finally:
+            os.remove(path)
+        self.assertEqual(
+            embed64(data=b"abc", extension="image/png"),
+            "data:image/png;base64,YWJj",
+        )
 
     def test_web2pyHTMLParser(self):
         # tag should not be a byte
