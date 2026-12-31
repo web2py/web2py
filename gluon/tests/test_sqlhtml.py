@@ -422,6 +422,36 @@ class TestSQLFORM(unittest.TestCase):
         form = SQLFORM(self.db.t0, id)
         self.assertTrue("Web2py" in form.xml())
 
+    def test_edit_passes_unchanged_fields_to_update(self):
+        from gluon import current
+
+        self.db.define_table(
+            "item",
+            Field("price", "integer"),
+            Field("qty", "integer"),
+            Field("total", "integer", compute=lambda row: row.price * row.qty),
+        )
+        updates = []
+        self.db.item._before_update.append(lambda s, fields: updates.append(set(fields)))
+        rid = self.db.item.insert(price=10, qty=3)
+
+        def edit(**post_vars):
+            name = "item/%s" % rid
+            current.request.post_vars.clear()
+            current.request.post_vars.update(post_vars, id=str(rid), _formname=name, _formkey="123")
+            current.session["_formkey[%s]" % name] = ["123"]
+            self.assertTrue(SQLFORM(self.db.item, rid).process().accepted)
+
+        # A computed field may also need the fields that stay the same.
+        edit(price="20", qty="3")
+        self.assertEqual(self.db.item[rid].total, 60)
+        self.assertEqual(len(updates), 1)
+        self.assertLessEqual({"price", "qty"}, updates[0])
+
+        # Nothing changed, so nothing is written.
+        edit(price="20", qty="3")
+        self.assertEqual(len(updates), 1)
+
     # def test_assert_status(self):
     #     pass
 
