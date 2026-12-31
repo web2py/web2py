@@ -715,10 +715,6 @@ class TestExpiredForm(unittest.TestCase):
         self.assertFalse(form.accepted)
         self.assertEqual(self.db(self.db.driver).count(), 0)
         self.assertEqual(str(self.current.response.flash), "Form expired. Try again.")
-        self.assertEqual(form.element("input", _name="name")["_value"], "Ana")
-        self.assertEqual(form.element("textarea", _name="notes").components[0], "wet tyres")
-        self.assertEqual(form.element("input", _name="insured")["_checked"], "checked")
-        self.assertEqual(form.element("option", _selected="selected")["_value"], "blue")
 
         self.assertTrue(self.submit(form.formkey, **typed).accepted)
         (row,) = self.db(self.db.driver).select()

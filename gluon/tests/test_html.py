@@ -7,6 +7,7 @@
 
 import copy
 import io
+import itertools
 import re
 import time
 import unittest
@@ -1409,14 +1410,16 @@ class TestFormKeys(unittest.TestCase):
         return str(current.response.flash or "")
 
     def test_resent_post_is_refused_however_many_saves_later(self):
-        # A browser resending the POST (F5) must never save twice; the session remembers 20 used keys.
+        # A browser resending the POST (F5) must never save twice, nor offer the same text to save it again.
         for later in (0, 1, 19, 20, 21, 45):
             with self.subTest(later_saves=later):
                 self.session = Session()
                 key = self.render()
                 self.assertTrue(self.post(key).accepted)
                 self.save_later_forms(later)
-                self.assertFalse(self.post(key).accepted)
+                form = self.post(key)
+                self.assertFalse(form.accepted)
+                self.assertFalse(form.element("input", _name="name")["_value"])
 
     def test_page_left_open_while_other_forms_are_saved(self):
         # A page never sent stays good for 20 later saves, and expires with a message after that.
@@ -1431,14 +1434,20 @@ class TestFormKeys(unittest.TestCase):
 
     def test_clock_that_stands_still_or_goes_back(self):
         # Windows clocks may move in 15 ms steps, and a server's clock may be corrected: users must still save, once.
-        for case, step in {"stands still": 0, "goes back a minute": -60 * 10**9}.items():
-            with self.subTest(case=case), mock.patch("gluon.html.time.time_ns", return_value=time.time_ns()) as clock:
+        now = time.time_ns()
+        for case, tick, step in (("stands still", 0, 0), ("goes back a minute", 10**6, -60 * 10**9)):
+            with self.subTest(case=case), mock.patch("gluon.html.time.time_ns") as clock:
+                clock.side_effect = itertools.count(now, tick)
                 self.session = Session()
+                current.response = Response()
                 self.save_later_forms(21)
-                clock.return_value += step
-                key = self.render()
+                clock.side_effect = itertools.count(now + step, tick)
+                other_tab, key = self.render(), self.render()
                 self.assertTrue(self.post(key).accepted)
-                for later in (0, 1, 45):
+                self.assertFalse(self.post(key).accepted)
+                self.assertEqual(self.flash(), "")  # a double click on a saved form is no reason to try again
+                self.assertTrue(self.post(other_tab).accepted)
+                for later in (1, 45):
                     self.save_later_forms(later)
                     self.assertFalse(self.post(key).accepted)
 
@@ -1447,33 +1456,25 @@ class TestFormKeys(unittest.TestCase):
         self.save_later_forms(21)
         return key
 
-    def test_expired_form_keeps_what_was_typed_and_can_be_sent_again(self):
+    def test_expired_form_can_be_sent_again(self):
         form = self.post(self.expired_key())
         self.assertFalse(form.accepted)
-        self.assertEqual(form.element("input", _name="name")["_value"], "x")
         # the application must not take a refused form for a saved or an invalid one
         self.assertEqual((dict(form.vars), dict(form.errors)), ({}, {}))
         self.assertTrue(self.post(form.formkey).accepted)
 
-    def test_expired_form_never_shows_the_password_again(self):
-        key = self.expired_key()
-        form = FORM(INPUT(_name="pw", _type="password"))
-        form.accepts({"pw": "s3cret", "_formname": "f", "_formkey": key}, self.session, formname="f")
-        self.assertNotIn("s3cret", form.xml())
-
-    def test_refused_forms_that_come_back_empty(self):
-        # Typed values return only with a key this session issued: another site could have sent the rest.
+    def test_refused_forms_come_back_empty(self):
+        # Another site could have sent the values, or they are already saved and would be saved twice.
         expired = self.expired_key(record_hash="h1")
         spent = self.render()
         self.assertTrue(self.post(spent).accepted)
         cases = {
-            # already saved: the text again would invite a second record, and "try again" would mislead
+            # already saved, so "try again" would invite a second record
             "spent": (dict(formkey=spent), ""),
+            "expired": (dict(formkey=expired, record_hash="h1"), self.EXPIRED),
             "forged": (dict(formkey="abc"), self.EXPIRED),
             "missing": (dict(formkey=None), self.EXPIRED),
             "session lost": (dict(formkey=self.render(), session=Session()), self.EXPIRED),
-            # someone else saved the record meanwhile: the old text would overwrite that
-            "expired, record changed": (dict(formkey=expired, record_hash="h2"), self.EXPIRED),
         }
         for case, (kwargs, flash) in cases.items():
             with self.subTest(case=case):

@@ -2158,21 +2158,20 @@ class LEGEND(DIV):
 FORMKEYS_SPENT_MAX = 20
 
 
-def _formkey_signature(secret, formname, record_hash, issued, nonce):
-    message = "\0".join((str(formname), record_hash, issued, nonce)).encode("utf8")
-    return hmac.new(secret.encode("utf8"), message, hashlib.sha256).hexdigest()
+def _formkey_signature(secret, formname, unsigned):
+    message = "%s\0%s" % (formname, unsigned)
+    return hmac.new(secret.encode("utf8"), message.encode("utf8"), hashlib.sha256).hexdigest()
 
 
 def _issue_formkey(session, formname, record_hash=""):
-    """Returns "<record_hash>:<issued>:<nonce>:<signature>", issued in microseconds; the session stores no key."""
+    """Returns "<record_hash>:<stamp>:<signature>", its stamp being the time and 6 random digits; it isn't stored."""
     secret = session.get("_formkey_secret")
     if not secret:
         secret = session["_formkey_secret"] = secrets.token_hex(32)
-    # never at or before the expiry limit, or a clock set back would make every new key expired
-    issued = str(max(time.time_ns() // 1000, session.get("_formkeys_expired_until", 0) + 1))
-    nonce = web2py_uuid()
-    signature = _formkey_signature(secret, formname, record_hash, issued, nonce)
-    return ":".join((record_hash, issued, nonce, signature))
+    # after the newest used key, or keys issued once the clock is set back would expire at once
+    start = max([time.time_ns() // 1000 * 10**6] + session.get("_formkey_spent", [])[-1:])
+    unsigned = "%s:%s" % (record_hash, start + 1 + secrets.randbelow(10**6))
+    return "%s:%s" % (unsigned, _formkey_signature(secret, formname, unsigned))
 
 
 def _formkey_state(session, formname, formkey):
@@ -2180,26 +2179,23 @@ def _formkey_state(session, formname, formkey):
     secret = session.get("_formkey_secret")
     if not (secret and isinstance(formkey, str)):
         return "unknown"
-    parts = formkey.split(":")
-    if len(parts) != 4:
+    unsigned, _, signature = formkey.rpartition(":")
+    if not compare(signature, _formkey_signature(secret, formname, unsigned)):
         return "unknown"
-    record_hash, issued, nonce, signature = parts
-    if not compare(signature, _formkey_signature(secret, formname, record_hash, issued, nonce)):
-        return "unknown"
-    if [int(issued), nonce] in session.get("_formkeys_spent", []):
+    stamp = int(unsigned.rpartition(":")[2])
+    if stamp in session.get("_formkey_spent", []):
         return "spent"
-    if int(issued) <= session.get("_formkeys_expired_until", 0):
+    if stamp <= session.get("_formkey_expired_until", 0):
         return "expired"
     return "valid"
 
 
 def _spend_formkey(session, formkey):
-    """Makes an accepted key single use: listed while there is room, and refused by its time once it leaves the list."""
-    issued, nonce = formkey.split(":")[1:3]
-    spent = sorted([*session.get("_formkeys_spent", []), [int(issued), nonce]])
+    """Makes an accepted key single use: listed while there is room, and refused by its stamp once it leaves the list."""
+    spent = sorted(session.get("_formkey_spent", []) + [int(formkey.split(":")[-2])])
     if len(spent) > FORMKEYS_SPENT_MAX:
-        session["_formkeys_expired_until"] = spent.pop(0)[0]
-    session["_formkeys_spent"] = spent
+        session["_formkey_expired_until"] = spent.pop(0)
+    session["_formkey_spent"] = spent
 
 
 class FORM(DIV):
@@ -2281,10 +2277,7 @@ class FORM(DIV):
             ):
                 status = False
                 self.record_changed = changed = True
-        if sent and state == "expired" and formkey.split(":")[0] == getattr(self, "record_hash", ""):
-            self._keep_typed_values(hideerror)
-        else:
-            status = self._traverse(status, hideerror)
+        status = self._traverse(status, hideerror)
         status = self.assert_status(status, request_vars)
         if onvalidation:
             if isinstance(onvalidation, dict):
@@ -2319,14 +2312,6 @@ class FORM(DIV):
             self._traverse(False, hideerror)
         self.accepted = status
         return status
-
-    def _keep_typed_values(self, hideerror):
-        """Shows the submitted values again, as after a validation error, but leaves form.vars and errors untouched."""
-        form_vars = dict(self.vars)
-        self._traverse(True, hideerror)
-        self.errors.clear()
-        self.vars.clear()
-        self.vars.update(form_vars)
 
     @staticmethod
     def _flash_expired():
