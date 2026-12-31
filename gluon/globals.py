@@ -532,7 +532,10 @@ class Request(Storage):
             else:
                 if not isinstance(self._vars[key], list):
                     self._vars[key] = [self._vars[key]]
-                self._vars[key] += value if isinstance(value, list) else [value]
+                # a new list, because get_vars uses the old one
+                self._vars[key] = self._vars[key] + (
+                    value if isinstance(value, list) else [value]
+                )
 
     @property
     def get_vars(self):
