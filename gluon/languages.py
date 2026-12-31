@@ -13,6 +13,7 @@ Translation system
 
 import ast
 import builtins
+import copy
 import copyreg
 import logging
 import os
@@ -757,6 +758,7 @@ class TranslatorFactory(object):
         )
         if symbols or symbols == 0 or symbols == "":
             if isinstance(symbols, dict):
+                symbols = copy.copy(symbols)
                 symbols.update(
                     (key, xmlescape(value).translate(ttab_in))
                     for key, value in symbols.items()
@@ -1006,6 +1008,7 @@ class TranslatorFactory(object):
         message = get_from_cache(self.cache, message, lambda: self.get_t(message))
         if symbols or symbols == 0 or symbols == "":
             if isinstance(symbols, dict):
+                symbols = copy.copy(symbols)
                 symbols.update(
                     (key, str(value).translate(ttab_in))
                     for key, value in symbols.items()

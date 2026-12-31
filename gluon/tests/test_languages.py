@@ -84,6 +84,20 @@ class TestTranslations(unittest.TestCase):
     def tearDown(self):
         pass
 
+    def test_symbols_dict_is_not_changed(self):
+        T = languages.TranslatorFactory(self.langpath, self.http_accept_language)
+        T.is_writable = False
+        symbols = {"name": "Tom & Ann"}
+        message = T.M("Hello %(name)s", symbols)
+        # the message is rendered each time it is converted to a string
+        self.assertEqual(str(message), "Hello Tom &amp; Ann")
+        self.assertEqual(str(message), "Hello Tom &amp; Ann")
+        self.assertEqual(symbols, {"name": "Tom & Ann"})
+
+        symbols = {"done": "100%", "when": None}
+        self.assertEqual(str(T("%(done)s %(when)s", symbols)), "100% None")
+        self.assertEqual(symbols, {"done": "100%", "when": None})
+
     def test_plain(self):
         T = languages.TranslatorFactory(self.langpath, self.http_accept_language)
         self.assertEqual(str(T("Hello World")), "Hello World")
