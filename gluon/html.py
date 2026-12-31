@@ -14,10 +14,14 @@ import base64
 import copy
 import copyreg
 import functools
+import hashlib
+import hmac
 import itertools
 import os
 import pickle
 import re
+import secrets
+import time
 import types
 import urllib
 from html.entities import entitydefs, name2codepoint
@@ -2151,6 +2155,51 @@ class LEGEND(DIV):
     tag = "legend"
 
 
+FORMKEYS_SPENT_MAX = 20
+
+
+def _formkey_signature(secret, formname, record_hash, issued, nonce):
+    message = "\0".join((str(formname), record_hash, issued, nonce)).encode("utf8")
+    return hmac.new(secret.encode("utf8"), message, hashlib.sha256).hexdigest()
+
+
+def _issue_formkey(session, formname, record_hash=""):
+    """Returns "<record_hash>:<issued>:<nonce>:<signature>", issued in microseconds; the session stores no key."""
+    secret = session.get("_formkey_secret")
+    if not secret:
+        secret = session["_formkey_secret"] = secrets.token_hex(32)
+    issued, nonce = str(time.time_ns() // 1000), web2py_uuid()
+    signature = _formkey_signature(secret, formname, record_hash, issued, nonce)
+    return ":".join((record_hash, issued, nonce, signature))
+
+
+def _formkey_state(session, formname, formkey):
+    """Returns "valid", "spent" (already accepted), "expired" or "unknown" (not issued by this session for formname)."""
+    secret = session.get("_formkey_secret")
+    if not (secret and isinstance(formkey, str)):
+        return "unknown"
+    parts = formkey.split(":")
+    if len(parts) != 4:
+        return "unknown"
+    record_hash, issued, nonce, signature = parts
+    if not compare(signature, _formkey_signature(secret, formname, record_hash, issued, nonce)):
+        return "unknown"
+    if [int(issued), nonce] in session.get("_formkeys_spent", []):
+        return "spent"
+    if int(issued) <= session.get("_formkeys_expired_until", 0):
+        return "expired"
+    return "valid"
+
+
+def _spend_formkey(session, formkey):
+    """Makes an accepted key single use: listed while there is room, and refused by its time once it leaves the list."""
+    issued, nonce = formkey.split(":")[1:3]
+    spent = sorted([*session.get("_formkeys_spent", []), [int(issued), nonce]])
+    if len(spent) > FORMKEYS_SPENT_MAX:
+        session["_formkeys_expired_until"] = spent.pop(0)[0]
+    session["_formkeys_spent"] = spent
+
+
 class FORM(DIV):
     """
     Examples:
@@ -2212,15 +2261,14 @@ class FORM(DIV):
         status = True
         changed = False
         request_vars = self.request_vars
+        state = None
+        sent = formname is not None and formname == request_vars._formname
         if session is not None:
             formkey = request_vars._formkey
-            keyname = "_formkey[%s]" % formname
-            formkeys = list(session.get(keyname, []))
             # check if user tampering with form and void CSRF
-            if not (formkey and formkeys and any(compare(formkey, k) for k in formkeys)):
+            state = _formkey_state(session, formname, formkey)
+            if state != "valid":
                 status = False
-            else:
-                session[keyname].remove(formkey)
         if formname != request_vars._formname:
             status = False
         if status and session:
@@ -2231,7 +2279,10 @@ class FORM(DIV):
             ):
                 status = False
                 self.record_changed = changed = True
-        status = self._traverse(status, hideerror)
+        if sent and state == "expired" and formkey.split(":")[0] == getattr(self, "record_hash", ""):
+            self._keep_typed_values(hideerror)
+        else:
+            status = self._traverse(status, hideerror)
         status = self.assert_status(status, request_vars)
         if onvalidation:
             if isinstance(onvalidation, dict):
@@ -2256,18 +2307,32 @@ class FORM(DIV):
                 call_as_list(onvalidation, self)
         if self.errors:
             status = False
+        if sent and not status and state in ("expired", "unknown"):
+            self._flash_expired()
         if session is not None:
-            if hasattr(self, "record_hash"):
-                formkey = self.record_hash + ":" + web2py_uuid()
-            else:
-                formkey = web2py_uuid()
-            self.formkey = formkey
-            keyname = "_formkey[%s]" % formname
-            session[keyname] = list(session.get(keyname, []))[-9:] + [formkey]
+            if status and state == "valid":
+                _spend_formkey(session, formkey)
+            self.formkey = _issue_formkey(session, formname, getattr(self, "record_hash", ""))
         if status and not keepvalues:
             self._traverse(False, hideerror)
         self.accepted = status
         return status
+
+    def _keep_typed_values(self, hideerror):
+        """Shows the submitted values again, as after a validation error, but leaves form.vars and errors untouched."""
+        form_vars = dict(self.vars)
+        self._traverse(True, hideerror)
+        self.errors.clear()
+        self.vars.clear()
+        self.vars.update(form_vars)
+
+    @staticmethod
+    def _flash_expired():
+        from gluon.globals import current
+
+        # scripts may process forms without a response
+        if getattr(current, "response", None) is not None and getattr(current, "T", None):
+            current.response.flash = current.T("Form expired. Try again.")
 
     def _postprocessing(self):
         if "_action" not in self.attributes:
@@ -2834,7 +2899,7 @@ def test():
     >>> isinstance(form.as_json(), str) and len(form.as_json(sanitize=False)) > 0
     True
     >>> if form.accepts({}, session,formname=None): print('passed')
-    >>> if form.accepts({'var':'test ', '_formkey': session['_formkey[None]']}, session, formname=None): print('passed')
+    >>> if form.accepts({'var':'test ', '_formkey': form.formkey}, session, formname=None): print('passed')
     """
     pass
 

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 
+from gluon.html import FORM, _issue_formkey
 from gluon.sqlhtml import (SQLFORM, SQLTABLE, ExporterCSV, ExporterCSV_hidden,
                            ExporterTSV, ExporterTSV_hidden, UploadWidget, safe_int)
 
@@ -295,13 +296,13 @@ class TestUploadWidget(unittest.TestCase):
         # main.wsgibase closes the body's temporary file after each request.
         self.addCleanup(lambda: request.body.close())
         self.current.request = request
-        self.current.session["_formkey[doc/%s]" % rid] = ["k"]
 
     def submit(self, delete, requires):
         """Save the edit form of a row holding a file, leaving the file input empty; returns the stored value."""
         rid = self.db.doc.insert(name="n", attachment=self.STORED)
         self.db.doc.attachment.requires = requires
-        fields = dict(_formname="doc/%s" % rid, _formkey="k", id=rid, name="n", attachment=None)
+        formkey = _issue_formkey(self.current.session, "doc/%s" % rid)
+        fields = dict(_formname="doc/%s" % rid, _formkey=formkey, id=rid, name="n", attachment=None)
         if delete:
             fields["attachment__delete"] = "on"
         self.post(rid, **fields)
@@ -454,11 +455,9 @@ class TestSQLFORM(unittest.TestCase):
             {
                 "_formname": "no_table/create",
                 "a_date": "2018-09-14",
-                "_formkey": "123",
+                "_formkey": _issue_formkey(current.session, "no_table/create"),
             }
         )
-        # Fake the formkey
-        current.session["_formkey[no_table/create]"] = ["123"]
 
         self.assertTrue(factory_form.process().accepted)
         self.assertIsInstance(factory_form.vars.a_date, datetime.date)
@@ -662,6 +661,91 @@ class TestSQLFORM(unittest.TestCase):
             self.assertEqual(
                 self._grid_export_disposition(export_filename), expected
             )
+
+
+class TestExpiredForm(unittest.TestCase):
+    """An expired form saves and deletes nothing, and one more Submit saves what was typed."""
+
+    def setUp(self):
+        from gluon.globals import current
+
+        self.current = current
+        self.saved = {k: getattr(current, k) for k in ("request", "response", "session", "T") if hasattr(current, k)}
+        current.request = Request(env={})
+        current.request.application, current.request.controller, current.request.function = "a", "c", "f"
+        current.response = Response()
+        current.session = Session()
+        current.T = TranslatorFactory("", "en")
+        self.db = DAL(DEFAULT_URI, check_reserved=["all"])
+        self.db.define_table(
+            "driver",
+            Field("name", requires=IS_NOT_EMPTY()),
+            Field("notes", "text"),
+            Field("insured", "boolean"),
+            Field("team", requires=IS_IN_SET(["red", "blue"])),
+        )
+
+    def tearDown(self):
+        self.db.close()
+        for k in ("request", "response", "session", "T"):
+            if k in self.saved:
+                setattr(self.current, k, self.saved[k])
+            elif hasattr(self.current, k):
+                delattr(self.current, k)
+
+    def submit(self, formkey, rid=None, **fields):
+        form = SQLFORM(self.db.driver, rid, deletable=True)
+        post_vars = Storage(fields, _formname="driver/%s" % (rid or "create"), _formkey=formkey)
+        if rid:
+            post_vars.id = str(rid)
+        return form.process(request_vars=post_vars)
+
+    def expired_key(self, formname):
+        """The key of a page left open while 21 other forms, opened later, were saved."""
+        session = self.current.session
+        key = _issue_formkey(session, formname)
+        for _ in range(21):
+            post_vars = dict(_formname="other", _formkey=_issue_formkey(session, "other"))
+            self.assertTrue(FORM().accepts(post_vars, session, formname="other"))
+        return key
+
+    def test_new_record_is_saved_once_by_a_second_submit(self):
+        typed = dict(name="Ana", notes="wet tyres", insured="on", team="blue")
+        form = self.submit(self.expired_key("driver/create"), **typed)
+        self.assertFalse(form.accepted)
+        self.assertEqual(self.db(self.db.driver).count(), 0)
+        self.assertEqual(str(self.current.response.flash), "Form expired. Try again.")
+        self.assertEqual(form.element("input", _name="name")["_value"], "Ana")
+        self.assertEqual(form.element("textarea", _name="notes").components[0], "wet tyres")
+        self.assertEqual(form.element("input", _name="insured")["_checked"], "checked")
+        self.assertEqual(form.element("option", _selected="selected")["_value"], "blue")
+
+        self.assertTrue(self.submit(form.formkey, **typed).accepted)
+        (row,) = self.db(self.db.driver).select()
+        self.assertEqual((row.name, row.notes, row.insured, row.team), ("Ana", "wet tyres", True, "blue"))
+
+    def test_invalid_values_say_expired_first(self):
+        # the validation errors show on the next Submit, so the user reads one message at a time
+        form = self.submit(self.expired_key("driver/create"), name="", team="blue")
+        self.assertEqual(str(self.current.response.flash), "Form expired. Try again.")
+        self.assertFalse(form.errors)
+        self.assertIn("name", self.submit(form.formkey, name="", team="blue").errors)
+
+    def test_edit_and_delete_change_nothing(self):
+        rid = self.db.driver.insert(name="Ana", team="red")
+        for case, fields in {
+            "edit": dict(name="Eva", team="blue"),
+            "delete": dict(name="Ana", team="red", delete_this_record="on"),
+            "delete, with a value that is not valid": dict(name="", team="red", delete_this_record="on"),
+        }.items():
+            with self.subTest(case=case):
+                form = self.submit(self.expired_key("driver/%s" % rid), rid, **fields)
+                self.assertFalse(form.accepted)
+                self.assertEqual((self.db.driver[rid].name, self.db.driver[rid].team), ("Ana", "red"))
+        # control: with a good key the same delete goes through
+        key = _issue_formkey(self.current.session, "driver/%s" % rid)
+        self.assertTrue(self.submit(key, rid, name="Ana", team="red", delete_this_record="on").accepted)
+        self.assertIsNone(self.db.driver[rid])
 
 
 class TestSQLTABLE(unittest.TestCase):

@@ -5,6 +5,7 @@
     Unit tests for gluon.html
 """
 
+import copy
 import io
 import re
 import unittest
@@ -22,7 +23,7 @@ from gluon.html import (ASSIGNJS, BEAUTIFY, BODY, BR, BUTTON, CAT, CENTER,
                         XML_unpickle, truncate_string, verifyURL,
                         web2pyHTMLParser, xmlescape)
 from gluon.storage import Storage
-from gluon.globals import current, Request, Response
+from gluon.globals import current, Request, Response, Session
 
 
 class TestBareHelpers(unittest.TestCase):
@@ -1336,6 +1337,178 @@ class TestBareHelpers(unittest.TestCase):
         assert "</" not in xml
         # ensure we used the unicode-escaped form
         assert "\\u003c/" in xml
+
+
+class TestFormKeys(unittest.TestCase):
+    """A form key must come back from the page that issued it, whatever else the session went through."""
+
+    EXPIRED = "Form expired. Try again."
+
+    def setUp(self):
+        self.session = Session()
+        saved = {name: getattr(current, name) for name in ("response", "T") if hasattr(current, name)}
+        self.addCleanup(self.restore_current, saved)
+        current.response = Response()
+        current.T = str
+
+    def restore_current(self, saved):
+        for name in ("response", "T"):
+            if name in saved:
+                setattr(current, name, saved[name])
+            else:
+                delattr(current, name)
+
+    def form(self, record_hash=None):
+        form = FORM(INPUT(_name="name"))
+        if record_hash is not None:
+            form.record_hash = record_hash
+        return form
+
+    def render(self, session=None, formname="f", record_hash=None):
+        """Show the form as a GET does, returning the key the page carries."""
+        form = self.form(record_hash)
+        form.accepts({}, self.session if session is None else session, formname=formname)
+        return form.formkey
+
+    def post(self, formkey, session=None, formname="f", record_hash=None):
+        """Submit the form as the browser does, returning the form after accepts."""
+        form = self.form(record_hash)
+        post_vars = {"name": "x", "_formname": formname}
+        if formkey is not None:
+            post_vars["_formkey"] = formkey
+        form.accepts(post_vars, self.session if session is None else session, formname=formname)
+        return form
+
+    def restore(self, snapshot):
+        # dict.clear: Session.clear() also resets the session cookie, which needs a request.
+        dict.clear(self.session)
+        self.session.update(copy.deepcopy(snapshot))
+
+    def test_key_survives_later_renders_of_the_same_form(self):
+        # A user may open many grids, all named web2py_grid, before submitting the first one.
+        key = self.render()
+        for _ in range(10):
+            self.render()
+        self.assertTrue(self.post(key).accepted)
+
+    def test_key_survives_a_stale_session_overwrite(self):
+        # Another tab's request saves the session it read before this page was shown.
+        self.render()  # a session that has shown a form before, as after the login form
+        stale = copy.deepcopy(dict(self.session))
+        key = self.render()
+        self.restore(stale)
+        self.assertTrue(self.post(key).accepted)
+
+    def save_later_forms(self, count):
+        for _ in range(count):
+            self.assertTrue(self.post(self.render()).accepted)
+
+    def flash(self):
+        return str(current.response.flash or "")
+
+    def test_resent_post_is_refused_however_many_saves_later(self):
+        # A browser resending the POST (F5) must never save twice; the session remembers 20 used keys.
+        for later in (0, 1, 19, 20, 21, 45):
+            with self.subTest(later_saves=later):
+                self.session = Session()
+                key = self.render()
+                self.assertTrue(self.post(key).accepted)
+                self.save_later_forms(later)
+                self.assertFalse(self.post(key).accepted)
+
+    def test_page_left_open_while_other_forms_are_saved(self):
+        # A page never sent stays good for 20 later saves, and expires with a message after that.
+        for later, accepted, flash in ((0, True, ""), (20, True, ""), (21, False, self.EXPIRED), (45, False, self.EXPIRED)):
+            with self.subTest(later_saves=later):
+                self.session = Session()
+                current.response = Response()
+                key = self.render()
+                self.save_later_forms(later)
+                self.assertEqual(self.post(key).accepted, accepted)
+                self.assertEqual(self.flash(), flash)
+
+    def expired_key(self, record_hash=None):
+        key = self.render(record_hash=record_hash)
+        self.save_later_forms(21)
+        return key
+
+    def test_expired_form_keeps_what_was_typed_and_can_be_sent_again(self):
+        form = self.post(self.expired_key())
+        self.assertFalse(form.accepted)
+        self.assertEqual(form.element("input", _name="name")["_value"], "x")
+        # the application must not take a refused form for a saved or an invalid one
+        self.assertEqual((dict(form.vars), dict(form.errors)), ({}, {}))
+        self.assertTrue(self.post(form.formkey).accepted)
+
+    def test_expired_form_never_shows_the_password_again(self):
+        key = self.expired_key()
+        form = FORM(INPUT(_name="pw", _type="password"))
+        form.accepts({"pw": "s3cret", "_formname": "f", "_formkey": key}, self.session, formname="f")
+        self.assertNotIn("s3cret", form.xml())
+
+    def test_refused_forms_that_come_back_empty(self):
+        # Typed values return only with a key this session issued: another site could have sent the rest.
+        expired = self.expired_key(record_hash="h1")
+        spent = self.render()
+        self.assertTrue(self.post(spent).accepted)
+        cases = {
+            # already saved: the text again would invite a second record, and "try again" would mislead
+            "spent": (dict(formkey=spent), ""),
+            "forged": (dict(formkey="abc"), self.EXPIRED),
+            "missing": (dict(formkey=None), self.EXPIRED),
+            "session lost": (dict(formkey=self.render(), session=Session()), self.EXPIRED),
+            # someone else saved the record meanwhile: the old text would overwrite that
+            "expired, record changed": (dict(formkey=expired, record_hash="h2"), self.EXPIRED),
+        }
+        for case, (kwargs, flash) in cases.items():
+            with self.subTest(case=case):
+                current.response = Response()
+                form = self.post(**kwargs)
+                self.assertFalse(form.accepted)
+                self.assertFalse(form.element("input", _name="name")["_value"])
+                self.assertEqual(self.flash(), flash)
+
+    def test_no_message_unless_this_form_was_sent(self):
+        self.render()
+        self.assertEqual(self.flash(), "")
+        # another form of the same page was sent
+        self.form().accepts({"name": "x", "_formname": "g", "_formkey": "abc"}, self.session, formname="f")
+        self.assertEqual(self.flash(), "")
+
+    def test_forged_or_foreign_keys_are_refused(self):
+        key = self.render(record_hash="h1")
+        other = Session()
+        self.render(session=other)
+        refused = {
+            "key of another form": dict(formkey=key, formname="g"),
+            "altered last character": dict(formkey=key[:-1] + ("1" if key[-1] == "0" else "0")),
+            "altered record hash": dict(formkey="h2" + key[len("h1"):], record_hash="h2"),
+            "no key": dict(formkey=None),
+            "empty key": dict(formkey=""),
+            "malformed key": dict(formkey="abc"),
+            "key sent twice": dict(formkey=[key, key]),
+            "key from another session": dict(formkey=key, session=other),
+            "session without a secret": dict(formkey=key, session=Session()),
+        }
+        for case, kwargs in refused.items():
+            with self.subTest(case=case):
+                kwargs.setdefault("record_hash", "h1")
+                self.assertFalse(self.post(**kwargs).accepted)
+
+    def test_record_changed_since_render_is_reported(self):
+        # Someone else saved the record after this page was shown.
+        key = self.render(record_hash="h1")
+        form = self.post(key, record_hash="h2")
+        self.assertFalse(form.accepted)
+        self.assertTrue(form.record_changed)
+
+    def test_controls_are_accepted(self):
+        with self.subTest(case="first render of a fresh session"):
+            self.assertTrue(self.post(self.render()).accepted)
+        with self.subTest(case="record unchanged"):
+            form = self.post(self.render(record_hash="h1"), record_hash="h1")
+            self.assertTrue(form.accepted)
+            self.assertFalse(getattr(form, "record_changed", False))
 
 
 class TestData(unittest.TestCase):
