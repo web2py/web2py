@@ -438,8 +438,9 @@ class TestSQLFORM(unittest.TestCase):
 
         def submit(rid, formkey, onfailure, **fields):
             name = "doc/%s" % (rid or "create")
-            session = {"_formkey[%s]" % name: ["good"]}
-            post_vars = Storage(fields, _formname=name, _formkey=formkey)
+            session = {}
+            good_key = _issue_formkey(session, name)
+            post_vars = Storage(fields, _formname=name, _formkey=good_key if formkey == "good" else formkey)
             if rid:
                 post_vars.id = str(rid)
             form = SQLFORM(self.db.doc, rid, deletable=True)
@@ -478,8 +479,8 @@ class TestSQLFORM(unittest.TestCase):
         def edit(**post_vars):
             name = "item/%s" % rid
             current.request.post_vars.clear()
-            current.request.post_vars.update(post_vars, id=str(rid), _formname=name, _formkey="123")
-            current.session["_formkey[%s]" % name] = ["123"]
+            key = _issue_formkey(current.session, name)
+            current.request.post_vars.update(post_vars, id=str(rid), _formname=name, _formkey=key)
             self.assertTrue(SQLFORM(self.db.item, rid).process().accepted)
 
         # A computed field may also need the fields that stay the same.
