@@ -2168,7 +2168,9 @@ def _issue_formkey(session, formname, record_hash=""):
     secret = session.get("_formkey_secret")
     if not secret:
         secret = session["_formkey_secret"] = secrets.token_hex(32)
-    issued, nonce = str(time.time_ns() // 1000), web2py_uuid()
+    # never at or before the expiry limit, or a clock set back would make every new key expired
+    issued = str(max(time.time_ns() // 1000, session.get("_formkeys_expired_until", 0) + 1))
+    nonce = web2py_uuid()
     signature = _formkey_signature(secret, formname, record_hash, issued, nonce)
     return ":".join((record_hash, issued, nonce, signature))
 

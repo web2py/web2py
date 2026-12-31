@@ -8,8 +8,10 @@
 import copy
 import io
 import re
+import time
 import unittest
 from html.parser import HTMLParser
+from unittest import mock
 
 from gluon.decoder import decoder
 from gluon.html import (ASSIGNJS, BEAUTIFY, BODY, BR, BUTTON, CAT, CENTER,
@@ -1426,6 +1428,19 @@ class TestFormKeys(unittest.TestCase):
                 self.save_later_forms(later)
                 self.assertEqual(self.post(key).accepted, accepted)
                 self.assertEqual(self.flash(), flash)
+
+    def test_clock_that_stands_still_or_goes_back(self):
+        # Windows clocks may move in 15 ms steps, and a server's clock may be corrected: users must still save, once.
+        for case, step in {"stands still": 0, "goes back a minute": -60 * 10**9}.items():
+            with self.subTest(case=case), mock.patch("gluon.html.time.time_ns", return_value=time.time_ns()) as clock:
+                self.session = Session()
+                self.save_later_forms(21)
+                clock.return_value += step
+                key = self.render()
+                self.assertTrue(self.post(key).accepted)
+                for later in (0, 1, 45):
+                    self.save_later_forms(later)
+                    self.assertFalse(self.post(key).accepted)
 
     def expired_key(self, record_hash=None):
         key = self.render(record_hash=record_hash)
