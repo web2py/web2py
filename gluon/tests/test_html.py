@@ -1132,6 +1132,21 @@ class TestBareHelpers(unittest.TestCase):
             "data:image/png;base64,YWJj",
         )
 
+    def test_form_as_dict_removes_unsafe_keys(self):
+        form = FORM(INPUT(_name="name"))
+        form.vars = Storage(name="Ann", password="secret")
+        form.crypt_key = "secret"
+        self.assertNotIn("crypt_key", form.as_dict())
+        self.assertEqual(form.as_dict(flat=True)["vars"], {"name": "Ann"})
+        self.assertNotIn("secret", form.as_json())
+        # the form itself keeps its values
+        self.assertEqual(form.vars.password, "secret")
+
+    def test_form_as_dict_flattens_keys(self):
+        form = FORM(INPUT(_name="name"))
+        form.vars = {b"k": "v", "name": "Ann"}
+        self.assertEqual(form.as_dict(flat=True)["vars"], {"b'k'": "v", "name": "Ann"})
+
     def test_web2pyHTMLParser(self):
         # tag should not be a byte
         self.assertEqual(web2pyHTMLParser("<div></div>").tree.components[0].tag, "div")
