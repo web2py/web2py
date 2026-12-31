@@ -8,7 +8,9 @@
 import copy
 import io
 import itertools
+import os
 import re
+import tempfile
 import time
 import unittest
 from html.parser import HTMLParser
@@ -23,9 +25,10 @@ from gluon.html import (ASSIGNJS, BEAUTIFY, BODY, BR, BUTTON, CAT, CENTER,
                         SPAN, STRONG, STYLE, TABLE, TAG, TBODY, TD, TEXTAREA,
                         TFOOT, TH, THEAD, TITLE, TR, TT, UL, URL, XHTML, XML,
                         A, B, I, P, SAFEJSON, SafeString, TAG_pickler, TAG_unpickler, XML_pickle,
-                        XML_unpickle, truncate_string, verifyURL,
+                        XML_unpickle, embed64, truncate_string, verifyURL,
                         web2pyHTMLParser, xmlescape)
 from gluon.storage import Storage
+from gluon.validators import IS_NOT_EMPTY
 from gluon.globals import current, Request, Response, Session
 
 
@@ -1118,7 +1121,70 @@ class TestBareHelpers(unittest.TestCase):
             '<select class="web2py-menu web2py-menu-vertical" onchange="window.location=this.value"><option value="/welcome/default/index">Home</option><option value="/welcome/default/func_one">Item 1</option><option value="/welcome/default/func_two">Item 2</option><option value="/welcome/default/func_three">Item 3</option><option value="/welcome/default/func_four">Item 4</option></select>',
         )
 
-    # TODO: def test_embed64(self):
+    def test_embed64(self):
+        expected = "data:image/gif;base64,YWJj"
+        self.assertEqual(embed64(data=b"abc"), expected)
+        self.assertEqual(embed64(file=io.BytesIO(b"abc")), expected)
+        fd, path = tempfile.mkstemp()
+        try:
+            os.write(fd, b"abc")
+            os.close(fd)
+            self.assertEqual(embed64(filename=path), expected)
+        finally:
+            os.remove(path)
+        self.assertEqual(
+            embed64(data=b"abc", extension="image/png"),
+            "data:image/png;base64,YWJj",
+        )
+
+    def test_onfailure_cannot_accept_a_refused_form(self):
+        def submit(formkey=None, formname="f", record_hash=None, name="", onfailure=None):
+            session = Storage()
+            form = FORM(INPUT(_name="name", requires=IS_NOT_EMPTY()))
+            form.record_hash = "h1"
+            form.accepts({}, session, formname="f")
+            form.record_hash = record_hash or "h1"
+            form.detect_record_change = True
+            post_vars = {
+                "name": name,
+                "_formname": formname,
+                "_formkey": formkey or form.formkey,
+            }
+            calls = []
+
+            def callback(form):
+                calls.append(form)
+                if onfailure:
+                    onfailure(form)
+
+            accepted = form.accepts(
+                post_vars, session, formname="f", onvalidation={"onfailure": callback}
+            )
+            self.assertEqual(accepted, form.accepted)
+            return accepted, len(calls)
+
+        self.assertEqual(submit(formkey="forged", name="x"), (False, 1))
+        self.assertEqual(submit(formname="g", name="x"), (False, 1))
+        self.assertEqual(submit(record_hash="h2", name="x"), (False, 1))
+        # controls: a good form, an invalid one, and one whose errors are cleared
+        self.assertEqual(submit(name="x"), (True, 0))
+        self.assertEqual(submit(), (False, 1))
+        self.assertEqual(submit(onfailure=lambda form: form.errors.clear()), (True, 1))
+
+    def test_form_as_dict_removes_unsafe_keys(self):
+        form = FORM(INPUT(_name="name"))
+        form.vars = Storage(name="Ann", password="secret")
+        form.crypt_key = "secret"
+        self.assertNotIn("crypt_key", form.as_dict())
+        self.assertEqual(form.as_dict(flat=True)["vars"], {"name": "Ann"})
+        self.assertNotIn("secret", form.as_json())
+        # the form itself keeps its values
+        self.assertEqual(form.vars.password, "secret")
+
+    def test_form_as_dict_flattens_keys(self):
+        form = FORM(INPUT(_name="name"))
+        form.vars = {b"k": "v", "name": "Ann"}
+        self.assertEqual(form.as_dict(flat=True)["vars"], {"b'k'": "v", "name": "Ann"})
 
     def test_web2pyHTMLParser(self):
         # tag should not be a byte

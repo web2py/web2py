@@ -423,6 +423,75 @@ class TestSQLFORM(unittest.TestCase):
         form = SQLFORM(self.db.t0, id)
         self.assertTrue("Web2py" in form.xml())
 
+    def test_forged_formkey_with_onfailure_changes_nothing(self):
+        from gluon import current
+
+        self.db.define_table(
+            "doc", Field("name", requires=IS_NOT_EMPTY()), Field("done", "boolean")
+        )
+
+        def nothing(form):
+            pass
+
+        def add_error(form):
+            form.errors.name = "bad"
+
+        def submit(rid, formkey, onfailure, **fields):
+            name = "doc/%s" % (rid or "create")
+            session = {"_formkey[%s]" % name: ["good"]}
+            post_vars = Storage(fields, _formname=name, _formkey=formkey)
+            if rid:
+                post_vars.id = str(rid)
+            form = SQLFORM(self.db.doc, rid, deletable=True)
+            return form.process(
+                request_vars=post_vars,
+                session=session,
+                onvalidation={"onfailure": onfailure},
+            ).accepted
+
+        rid = self.db.doc.insert(name="Ann", done=True)
+        for onfailure in (nothing, add_error):
+            for fields in (dict(name="x"), dict(name="x", delete_this_record="on")):
+                with self.subTest(onfailure=onfailure.__name__, fields=fields):
+                    self.assertFalse(submit(rid, "forged", onfailure, **fields))
+                    row = self.db.doc[rid]
+                    self.assertTrue(row and row.name == "Ann" and row.done)
+            self.assertFalse(submit(None, "forged", onfailure, name="x"))
+            self.assertEqual(self.db(self.db.doc).count(), 1)
+        # a record that is not valid can still be deleted with a good key
+        self.assertTrue(submit(rid, "good", nothing, name="", delete_this_record="on"))
+        self.assertIsNone(self.db.doc[rid])
+
+    def test_edit_passes_unchanged_fields_to_update(self):
+        from gluon import current
+
+        self.db.define_table(
+            "item",
+            Field("price", "integer"),
+            Field("qty", "integer"),
+            Field("total", "integer", compute=lambda row: row.price * row.qty),
+        )
+        updates = []
+        self.db.item._before_update.append(lambda s, fields: updates.append(set(fields)))
+        rid = self.db.item.insert(price=10, qty=3)
+
+        def edit(**post_vars):
+            name = "item/%s" % rid
+            current.request.post_vars.clear()
+            current.request.post_vars.update(post_vars, id=str(rid), _formname=name, _formkey="123")
+            current.session["_formkey[%s]" % name] = ["123"]
+            self.assertTrue(SQLFORM(self.db.item, rid).process().accepted)
+
+        # A computed field may also need the fields that stay the same.
+        edit(price="20", qty="3")
+        self.assertEqual(self.db.item[rid].total, 60)
+        self.assertEqual(len(updates), 1)
+        self.assertLessEqual({"price", "qty"}, updates[0])
+
+        # Nothing changed, so nothing is written.
+        edit(price="20", qty="3")
+        self.assertEqual(len(updates), 1)
+
     # def test_assert_status(self):
     #     pass
 

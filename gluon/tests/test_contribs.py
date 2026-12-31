@@ -84,6 +84,15 @@ class TestContribs(unittest.TestCase):
         self.assertTrue(fpdf.FPDF_VERSION.encode("utf8") in pdf_out, "version string")
         self.assertTrue(b"hello world" in pdf_out, "sample message")
 
+    def test_pyrtf_dumps(self):
+        from gluon.contrib import pyrtf
+
+        doc = pyrtf.Document()
+        doc.NewSection().append(pyrtf.Paragraph("Hello, RTF!"))
+        output = pyrtf.dumps(doc)
+        self.assertTrue(output.startswith(r"{\rtf1"))
+        self.assertIn("Hello, RTF!", output)
+
     def test_pyrtf_settings_fallback(self):
         from gluon.contrib.pyrtf.Renderer import Settings
 

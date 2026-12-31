@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 DEFAULT_URI = os.getenv("DB", "sqlite:memory")
 
@@ -3284,3 +3285,24 @@ class TestCASServiceAllowlist(unittest.TestCase):
         )
         self.assertIn("authenticationSuccess", body)
         self.assertIn("alice", body)
+
+
+class TestFetch(unittest.TestCase):
+    def setUp(self):
+        # fetch() has an import inside, and web2py's importer uses the request
+        current.request = Request(env={})
+        current.request.folder = "applications/admin"
+
+    def test_post_data_is_sent_as_bytes(self):
+        with mock.patch("gluon.tools.urlopen") as urlopen:
+            urlopen.return_value.read.return_value = b"ok"
+            self.assertEqual(
+                tools.fetch("http://example.com/", data={"a": "1", "b": "é"}), b"ok"
+            )
+            request = urlopen.call_args[0][0]
+            self.assertEqual(request.data, b"a=1&b=%C3%A9")
+            self.assertEqual(request.get_method(), "POST")
+            tools.fetch("http://example.com/")
+            request = urlopen.call_args[0][0]
+            self.assertIsNone(request.data)
+            self.assertEqual(request.get_method(), "GET")

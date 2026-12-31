@@ -5551,7 +5551,7 @@ def fetch(
 ):
     headers = headers or {}
     if data is not None:
-        data = urlencode(data)
+        data = urlencode(data).encode("utf8")
     if user_agent:
         headers["User-agent"] = user_agent
     headers["Cookie"] = " ".join(["%s=%s;" % (c.key, c.value) for c in cookie.values()])

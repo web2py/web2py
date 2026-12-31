@@ -2,6 +2,8 @@ import contextlib
 import io
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -87,6 +89,30 @@ class TestMain(unittest.TestCase):
             status, headers = respond.call_args.args
             self.assertEqual(status.split()[0], "200")
             self.assertEqual(result, b"129:test_form")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs the C.UTF-8 locale")
+    def test_loading_web2py_keeps_the_utf8_locale(self):
+        # A process started in UTF-8 writes its text files as UTF-8.
+        script = (
+            "import sys\n"
+            "import gluon.main\n"
+            "with open(sys.argv[1], 'w') as f:\n"
+            "    f.write('Pe\\u00f1\\u00f3n')\n"
+        )
+        # Python's UTF-8 mode ignores the locale, so it is off here.
+        env = dict(os.environ, LC_ALL="C.UTF-8", PYTHONUTF8="0")
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "name.txt")
+            proc = subprocess.run(
+                [sys.executable, "-c", script, path],
+                cwd=os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(), "Pe\u00f1\u00f3n".encode("utf-8"))
 
 
 if __name__ == "__main__":
