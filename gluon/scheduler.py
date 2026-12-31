@@ -377,96 +377,47 @@ class CronParser(object):
         self.task = task
 
     @staticmethod
-    def _get_next_dow(sched, task):
-        task_dow = [a % 7 for a in task["dow"]]
-        while sched.isoweekday() % 7 not in task_dow:
-            sched += datetime.timedelta(days=1)
-        return sched
-
-    @staticmethod
-    def _get_next_dom(sched, task):
-        if task["dom"] == ["l"]:
-            # instead of calendar.isleap
-            try:
-                last_feb = 29
-                datetime.date(sched.year, 2, last_feb)
-            except ValueError:
-                last_feb = 28
-            lastdayofmonth = [31, last_feb, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-            task_dom = [lastdayofmonth[sched.month - 1]]
-        else:
-            task_dom = task["dom"]
-        while sched.day not in task_dom:
-            sched += datetime.timedelta(days=1)
-        return sched
-
-    @staticmethod
-    def _get_next_mon(sched, task):
-        while sched.month not in task["mon"]:
-            if sched.month < 12:
-                sched = sched.replace(month=sched.month + 1)
+    def _match_day(day, task):
+        """Tell whether the task runs on the given date."""
+        if "mon" in task and day.month not in task["mon"]:
+            return False
+        checks = []
+        if "dow" in task:
+            checks.append(day.isoweekday() % 7 in [a % 7 for a in task["dow"]])
+        if "dom" in task:
+            if task["dom"] == ["l"]:
+                checks.append((day + datetime.timedelta(days=1)).day == 1)
             else:
-                sched = sched.replace(month=1, year=sched.year + 1)
-        return sched
-
-    @staticmethod
-    def _getnext_hhmm(sched, task, add_to=True):
-        if add_to:
-            sched += datetime.timedelta(minutes=1)
-        if "min" in task:
-            while sched.minute not in task["min"]:
-                sched += datetime.timedelta(minutes=1)
-        if "hr" in task and sched.hour not in task["hr"]:
-            while sched.hour not in task["hr"]:
-                sched += datetime.timedelta(hours=1)
-        return sched
-
-    def _getnext_date(self, sched, task):
-        if "dow" in task and "dom" in task:
-            dow = self._get_next_dow(sched, task)
-            dom = self._get_next_dom(sched, task)
-            sched = min(dow, dom)
-        elif "dow" in task:
-            sched = self._get_next_dow(sched, task)
-        elif "dom" in task:
-            sched = self._get_next_dom(sched, task)
-        if "mon" in task:
-            sched = self._get_next_mon(sched, task)
-        return sched.replace(hour=0, minute=0)
+                checks.append(day.day in task["dom"])
+        # when both are restricted either of them is enough
+        return any(checks) if checks else True
 
     def next(self):
         """Get next date according to specs."""
         if not self.task:
             self._parse()
         task = self.task
-        sched = self.sched
-        x = 0
-        while x < 1000:  # avoid potential max recursions
-            x += 1
-            try:
-                next_date = self._getnext_date(sched, task)
-            except (ValueError, OverflowError) as e:
-                raise ValueError("Invalid cron expression (%s)" % e)
-            if next_date.date() > self.sched.date():
-                # we rolled date, check for valid hhmm
-                sched = self._getnext_hhmm(next_date, task, False)
-                break
-            else:
-                # same date, get next hhmm
-                sched_time = self._getnext_hhmm(sched, task, True)
-                if sched_time.date() > sched.date():
-                    # we rolled date again :(
-                    sched = sched_time
-                else:
-                    sched = sched_time
-                    break
-        else:
-            raise ValueError(
-                "Potential bug found, please submit your "
-                "cron expression to the authors"
-            )
-        self.sched = sched
-        return sched
+        hours = sorted(task.get("hr", range(24)))
+        minutes = sorted(task.get("min", range(60)))
+        first = self.sched.replace(second=0, microsecond=0)
+        first += datetime.timedelta(minutes=1)
+        sched = first
+        # Feb 29 is the least frequent date, usually it comes every 4 years but
+        # it can take 8 when the first year of a century is not a leap one
+        last_year = first.year + 8
+        try:
+            while sched.year <= last_year:
+                if self._match_day(sched, task):
+                    for hour in hours:
+                        for minute in minutes:
+                            found = sched.replace(hour=hour, minute=minute)
+                            if found >= first:
+                                self.sched = found
+                                return found
+                sched += datetime.timedelta(days=1)
+        except OverflowError as e:
+            raise ValueError("Invalid cron expression (%s)" % e)
+        raise ValueError("Invalid cron expression (it never runs)")
 
     def __iter__(self):
         """Support iteration."""

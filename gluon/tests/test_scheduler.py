@@ -271,6 +271,56 @@ class CronParserTest(unittest.TestCase):
         self.assertEqual(n3.month, 4)
         self.assertEqual(n3.day, 16)
 
+    def _next_runs(self, cronline, base, n):
+        itr = CronParser(cronline, base)
+        return [str(itr.next()) for _ in range(n)]
+
+    def testMonthStartsOnItsFirstDay(self):
+        base = datetime.datetime(2026, 3, 20, 14, 14)
+        self.assertEqual(
+            self._next_runs("0 6 * 7 *", base, 2),
+            ["2026-07-01 06:00:00", "2026-07-02 06:00:00"],
+        )
+        # Fridays of July
+        self.assertEqual(
+            self._next_runs("0 6 * jul fri", base, 6),
+            [
+                "2026-07-03 06:00:00",
+                "2026-07-10 06:00:00",
+                "2026-07-17 06:00:00",
+                "2026-07-24 06:00:00",
+                "2026-07-31 06:00:00",
+                "2027-07-02 06:00:00",
+            ],
+        )
+
+    def testMonthFromTheEndOfALongerOne(self):
+        base = datetime.datetime(2026, 3, 31, 12, 0)
+        self.assertEqual(
+            self._next_runs("0 6 1 6 *", base, 2),
+            ["2026-06-01 06:00:00", "2027-06-01 06:00:00"],
+        )
+        self.assertEqual(
+            self._next_runs("0 6 31 8 *", base, 1), ["2026-08-31 06:00:00"]
+        )
+        self.assertEqual(
+            self._next_runs("0 0 L 2 *", base, 2),
+            ["2027-02-28 00:00:00", "2028-02-29 00:00:00"],
+        )
+
+    def testHourStartsOnItsFirstMinute(self):
+        base = datetime.datetime(2026, 3, 20, 9, 45)
+        self.assertEqual(
+            self._next_runs("*/10 16,18 * * *", base, 1), ["2026-03-20 16:00:00"]
+        )
+
+    def testLeapDay(self):
+        base = datetime.datetime(2026, 3, 20)
+        self.assertEqual(
+            self._next_runs("0 0 29 2 *", base, 2),
+            ["2028-02-29 00:00:00", "2032-02-29 00:00:00"],
+        )
+
     def test_rangeGenerator(self):
         base = datetime.datetime(2013, 3, 4, 0, 0)
         itr = CronParser("1-9/2 0 1 * *", base)
