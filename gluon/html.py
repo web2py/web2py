@@ -2231,6 +2231,9 @@ class FORM(DIV):
             ):
                 status = False
                 self.record_changed = changed = True
+        # False if the formkey (CSRF), the formname or the record hash is wrong:
+        # nothing that happens later, callbacks included, may accept the form
+        self._authentic = authentic = status
         status = self._traverse(status, hideerror)
         status = self.assert_status(status, request_vars)
         if onvalidation:
@@ -2248,7 +2251,8 @@ class FORM(DIV):
                     call_as_list(onsuccess, self)
                 if onfailure and request_vars and not status:
                     call_as_list(onfailure, self)
-                    status = len(self.errors) == 0
+                    # the callback may clear the errors to accept the form
+                    status = authentic and len(self.errors) == 0
                 if changed:
                     if onchange and self.record_changed and self.detect_record_change:
                         call_as_list(onchange, self)

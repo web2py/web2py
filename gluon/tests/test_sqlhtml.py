@@ -422,6 +422,45 @@ class TestSQLFORM(unittest.TestCase):
         form = SQLFORM(self.db.t0, id)
         self.assertTrue("Web2py" in form.xml())
 
+    def test_forged_formkey_with_onfailure_changes_nothing(self):
+        from gluon import current
+
+        self.db.define_table(
+            "doc", Field("name", requires=IS_NOT_EMPTY()), Field("done", "boolean")
+        )
+
+        def nothing(form):
+            pass
+
+        def add_error(form):
+            form.errors.name = "bad"
+
+        def submit(rid, formkey, onfailure, **fields):
+            name = "doc/%s" % (rid or "create")
+            session = {"_formkey[%s]" % name: ["good"]}
+            post_vars = Storage(fields, _formname=name, _formkey=formkey)
+            if rid:
+                post_vars.id = str(rid)
+            form = SQLFORM(self.db.doc, rid, deletable=True)
+            return form.process(
+                request_vars=post_vars,
+                session=session,
+                onvalidation={"onfailure": onfailure},
+            ).accepted
+
+        rid = self.db.doc.insert(name="Ann", done=True)
+        for onfailure in (nothing, add_error):
+            for fields in (dict(name="x"), dict(name="x", delete_this_record="on")):
+                with self.subTest(onfailure=onfailure.__name__, fields=fields):
+                    self.assertFalse(submit(rid, "forged", onfailure, **fields))
+                    row = self.db.doc[rid]
+                    self.assertTrue(row and row.name == "Ann" and row.done)
+            self.assertFalse(submit(None, "forged", onfailure, name="x"))
+            self.assertEqual(self.db(self.db.doc).count(), 1)
+        # a record that is not valid can still be deleted with a good key
+        self.assertTrue(submit(rid, "good", nothing, name="", delete_this_record="on"))
+        self.assertIsNone(self.db.doc[rid])
+
     def test_edit_passes_unchanged_fields_to_update(self):
         from gluon import current
 

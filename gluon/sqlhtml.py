@@ -2032,7 +2032,10 @@ class SQLFORM(FORM):
 
         self.custom.end = CAT(self.hidden_fields(), self.custom.end)
 
-        delete_exception = self.record_id and self.errors and self.deleted
+        # a callback may add errors to a form refused for its formkey (CSRF)
+        delete_exception = (
+            self._authentic and self.record_id and self.errors and self.deleted
+        )
 
         if self.record_changed and self.detect_record_change:
             message_onchange = kwargs.setdefault(
