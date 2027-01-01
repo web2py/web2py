@@ -8,6 +8,7 @@ from .test_contenttype import *
 from .test_contribs import *
 from .test_cron import *
 from .test_csp_handlers import *
+from .test_custom_import import *
 from .test_dal import *
 from .test_feedparser import *
 from .test_fileutils import *

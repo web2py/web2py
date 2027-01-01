@@ -55,8 +55,9 @@ def custom_importer(name, globals={}, locals=None, fromlist=(), level=_DEFAULT_L
     if isinstance(name, bytes):
         name = name.decode("utf8")
 
+    # without the folder of an application there is nowhere else to look
     if (
-        hasattr(current, "request")
+        getattr(getattr(current, "request", None), "folder", None)
         and level <= 0
         and name.partition(".")[0] not in INVALID_MODULES
     ):

@@ -1,5 +1,7 @@
 ## 3.4.X
 
+- importing a missing module raises ImportError, not AttributeError, when the
+  request has no application folder.
 - upgraded pydal to 20270101.1. Breaking change: `belongs()` refuses a plain
   string, to prevent SQL injection. Subqueries from `_select()` still work; wrap
   SQL that you wrote yourself in `pydal.RawSQL(...)`.
