@@ -30,6 +30,7 @@ from gluon.html import (ASSIGNJS, BEAUTIFY, BODY, BR, BUTTON, CAT, CENTER,
 from gluon.storage import Storage
 from gluon.validators import IS_NOT_EMPTY
 from gluon.globals import current, Request, Response, Session
+from gluon.http import HTTP
 
 
 class TestBareHelpers(unittest.TestCase):
@@ -1568,6 +1569,7 @@ class TestFormKeys(unittest.TestCase):
             "no key": dict(formkey=None),
             "empty key": dict(formkey=""),
             "malformed key": dict(formkey="abc"),
+            "key that is not valid unicode": dict(formkey="\ud800:1:x"),
             "key sent twice": dict(formkey=[key, key]),
             "key from another session": dict(formkey=key, session=other),
             "session without a secret": dict(formkey=key, session=Session()),
@@ -1576,6 +1578,33 @@ class TestFormKeys(unittest.TestCase):
             with self.subTest(case=case):
                 kwargs.setdefault("record_hash", "h1")
                 self.assertFalse(self.post(**kwargs).accepted)
+
+    def test_key_is_spent_when_a_callback_redirects(self):
+        # a callback may save and redirect, so accepts never returns
+        saved = []
+
+        def save_and_redirect(form):
+            saved.append(form.vars.name)
+            raise HTTP(303)
+
+        key = self.render()
+        post_vars = {"name": "x", "_formname": "f", "_formkey": key}
+        with self.assertRaises(HTTP):
+            self.form().accepts(post_vars, self.session, formname="f", onvalidation=save_and_redirect)
+        form = self.form()
+        self.assertFalse(form.accepts(post_vars, self.session, formname="f", onvalidation=save_and_redirect))
+        self.assertEqual(saved, ["x"])
+
+    def test_key_is_spent_when_onfailure_accepts_the_form(self):
+        def accept(form):
+            form.errors.clear()
+
+        key = self.render()
+        post_vars = {"name": "", "_formname": "f", "_formkey": key}
+        for accepted in (True, False):
+            form = FORM(INPUT(_name="name", requires=IS_NOT_EMPTY()))
+            form.accepts(post_vars, self.session, formname="f", onvalidation={"onfailure": accept})
+            self.assertEqual(form.accepted, accepted)
 
     def test_record_changed_since_render_is_reported(self):
         # Someone else saved the record after this page was shown.

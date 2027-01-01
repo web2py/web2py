@@ -2160,7 +2160,9 @@ FORMKEYS_SPENT_MAX = 20
 
 def _formkey_signature(secret, formname, unsigned):
     message = "%s\0%s" % (formname, unsigned)
-    return hmac.new(secret.encode("utf8"), message.encode("utf8"), hashlib.sha256).hexdigest()
+    # the key comes from the browser: a lone surrogate must be refused, not raise
+    message = message.encode("utf8", "surrogatepass")
+    return hmac.new(secret.encode("utf8"), message, hashlib.sha256).hexdigest()
 
 
 def _issue_formkey(session, formname, record_hash=""):
@@ -2282,6 +2284,11 @@ class FORM(DIV):
         self._authentic = authentic = status
         status = self._traverse(status, hideerror)
         status = self.assert_status(status, request_vars)
+        # before the callbacks: one that saves and redirects never returns here,
+        # and the same POST could be sent again
+        spent = status and state == "valid"
+        if spent:
+            _spend_formkey(session, formkey)
         if onvalidation:
             if isinstance(onvalidation, dict):
                 onsuccess = onvalidation.get("onsuccess", None)
@@ -2309,7 +2316,8 @@ class FORM(DIV):
         if sent and not status and state in ("expired", "unknown"):
             self._flash_expired()
         if session is not None:
-            if status and state == "valid":
+            # a form with errors may still be accepted by its onfailure callback
+            if status and state == "valid" and not spent:
                 _spend_formkey(session, formkey)
             self.formkey = _issue_formkey(session, formname, getattr(self, "record_hash", ""))
         if status and not keepvalues:
