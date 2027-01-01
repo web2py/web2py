@@ -332,7 +332,7 @@ def _get_all_styles(cls):
 def highlight(
     code,
     language,
-    link="/examples/globals/vars/",
+    link="/examples/global/vars/",
     counter=1,
     styles=None,
     highlight_line=None,
