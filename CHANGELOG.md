@@ -1,5 +1,8 @@
 ## 3.4.X
 
+- upgraded pydal to 20270101.1. Breaking change: `belongs()` refuses a plain
+  string, to prevent SQL injection. Subqueries from `_select()` still work; wrap
+  SQL that you wrote yourself in `pydal.RawSQL(...)`.
 - gluon.contrib.feedparser works on Python 3 again and no longer needs cgi. The
   HTML of a feed is reduced to known elements and attributes: scripts, forms,
   styles, SVG and MathML are dropped.
