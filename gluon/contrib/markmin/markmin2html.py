@@ -1024,11 +1024,9 @@ def render(
     if protolinks == "default":
         protolinks = protolinks_simple
     pp = "\n" if pretty_print else ""
-    text = (
-        text if text is None or isinstance(text, str) else text.decode("utf8", "strict")
-    )
-
-    if not (isinstance(text, str)):
+    if isinstance(text, (bytes, bytearray)):
+        text = text.decode("utf8", "strict")
+    elif not isinstance(text, str):
         text = str(text or "")
     text = regex_backslash.sub(lambda m: m.group(1).translate(ttab_in), text)
     text = text.replace("\x05", "").replace(

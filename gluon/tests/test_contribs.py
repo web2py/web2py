@@ -200,6 +200,18 @@ class TestContribs(unittest.TestCase):
             "<p>a=1 b='x'</p>",
         )
 
+    def test_markmin_text_that_is_not_a_string(self):
+        from gluon.contrib.markmin.markmin2html import render
+
+        # built-in types without docs return a descriptor as their __doc__
+        descriptor = type(().count).__doc__
+        self.assertNotIsInstance(descriptor, str)
+        self.assertIn("__doc__", render(descriptor))
+        self.assertEqual(render(12), "<p>12</p>")
+        self.assertEqual(render(None), render(""))
+        for text in ("caff\u00e8 **b**".encode("utf8"), bytearray("caff\u00e8 **b**".encode("utf8"))):
+            self.assertEqual(render(text), "<p>caff\u00e8 <strong>b</strong></p>")
+
     def test_markmin2latex_list(self):
         from gluon.contrib.markmin.markmin2latex import render
 

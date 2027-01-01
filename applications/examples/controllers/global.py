@@ -11,6 +11,11 @@ def get(args):
     except:
         return None
 
+def get_doc(obj):
+    # some built-in types have no docs and return a descriptor instead of text
+    doc = getattr(obj, '__doc__', None)
+    return doc if isinstance(doc, str) else ''
+
 def vars():
     """the running controller function!"""
     title = '.'.join(request.args)
@@ -20,7 +25,7 @@ def vars():
     elif len(request.args) < 3:
         obj = get(request.args)
         if obj:
-            doc = getattr(obj,'__doc__','no documentation')
+            doc = get_doc(obj) or 'no documentation'
             keys = dir(obj)
             t = type(obj)
             c = getattr(obj,'__class__',None)
@@ -29,7 +34,7 @@ def vars():
             for key in keys:
                 a = getattr(obj,key,None)
                 if a and not isinstance(a,DAL):
-                    doc1 = getattr(a, '__doc__', '')
+                    doc1 = get_doc(a)
                     t1 = type(a)
                     c1 = getattr(a,'__class__',None)
                     d1 = getattr(a,'__bases__',None)
