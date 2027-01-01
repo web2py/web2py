@@ -5,7 +5,11 @@ Handles RSS 0.9x, RSS 1.0, RSS 2.0, CDF, Atom 0.3, and Atom 1.0 feeds
 Visit https://code.google.com/p/feedparser/ for the latest version
 Visit http://packages.python.org/feedparser/ for the latest documentation
 
-Required: Python 2.4 or later
+Required: Python 3.9 or later
+
+Modified for web2py: runs on Python 3 without cgi or sgmllib. HTML is sanitized by
+_HTMLCleaner, which also drops styles, SVG and MathML, and a feed that is not
+well formed is read up to its first error that cannot be repaired.
 Recommended: iconv_codec <http://cjkpython.i18n.org/>
 """
 
@@ -73,55 +77,6 @@ RESOLVE_RELATIVE_URIS = 1
 # HTML content, set this to 1.
 SANITIZE_HTML = 1
 
-# ---------- Python 3 modules (make it work if possible) ----------
-try:
-    import rfc822
-except ImportError:
-    from email import _parseaddr as rfc822
-
-try:
-    # Python 3.1 introduces bytes.maketrans and simultaneously
-    # deprecates string.maketrans; use bytes.maketrans if possible
-    _maketrans = bytes.maketrans
-except (NameError, AttributeError):
-    import string
-
-    _maketrans = string.maketrans
-
-# base64 support for Atom feeds that contain embedded binary data
-try:
-    import base64
-    import binascii
-except ImportError:
-    base64 = binascii = None
-else:
-    # Python 3.1 deprecates decodestring in favor of decodebytes
-    _base64decode = getattr(base64, "decodebytes", base64.decodestring)
-
-# _s2bytes: convert a UTF-8 str to bytes if the interpreter is Python 3
-# _l2bytes: convert a list of ints to bytes if the interpreter is Python 3
-try:
-    if bytes is str:
-        # In Python 2.5 and below, bytes doesn't exist (NameError)
-        # In Python 2.6 and above, bytes and str are the same type
-        raise NameError
-except NameError:
-    # Python 2
-    def _s2bytes(s):
-        return s
-
-    def _l2bytes(l):
-        return "".join(map(chr, l))
-
-else:
-    # Python 3
-    def _s2bytes(s):
-        return bytes(s, "utf8")
-
-    def _l2bytes(l):
-        return bytes(l)
-
-
 # If you want feedparser to allow all URL schemes, set this to ()
 # List culled from Python's urlparse documentation at:
 #   http://docs.python.org/library/urlparse.html
@@ -178,21 +133,22 @@ ACCEPTABLE_URI_SCHEMES = (
 # ACCEPTABLE_URI_SCHEMES = ()
 
 # ---------- required modules (should come with any Python distribution) ----------
-import cgi
+import base64
 import codecs
 import copy
 import datetime
 import io
-import itertools
 import re
 import struct
 import time
-import urllib
+import urllib.error
+import urllib.parse
+import urllib.request
 import warnings
-
-import urllib2
-import urlparse
-from htmlentitydefs import codepoint2name, entitydefs, name2codepoint
+from email import message, utils
+from html import escape
+from html.entities import entitydefs, name2codepoint
+from html.parser import HTMLParser
 
 # ---------- optional modules (feedparser will work without these, but with reduced functionality) ----------
 
@@ -206,98 +162,10 @@ try:
 except ImportError:
     zlib = None
 
-# If a real XML parser is available, feedparser will attempt to use it.  feedparser has
-# been tested with the built-in SAX parser and libxml2.  On platforms where the
-# Python distribution does not come with an XML parser (such as Mac OS X 10.2 and some
-# versions of FreeBSD), feedparser will quietly fall back on regex-based parsing.
-try:
-    import xml.sax
-    from xml.sax.saxutils import escape as _xmlescape
-except ImportError:
-    _XML_AVAILABLE = 0
-
-    def _xmlescape(data, entities={}):
-        data = data.replace("&", "&amp;")
-        data = data.replace(">", "&gt;")
-        data = data.replace("<", "&lt;")
-        for char, entity in entities:
-            data = data.replace(char, entity)
-        return data
-
-else:
-    try:
-        xml.sax.make_parser(PREFERRED_XML_PARSERS)  # test for valid parsers
-    except xml.sax.SAXReaderNotAvailable:
-        _XML_AVAILABLE = 0
-    else:
-        _XML_AVAILABLE = 1
-
-# sgmllib is not available by default in Python 3; if the end user doesn't have
-# it available then we'll lose illformed XML parsing and content santizing
-try:
-    import sgmllib
-except ImportError:
-    # This is probably Python 3, which doesn't include sgmllib anymore
-    _SGML_AVAILABLE = 0
-
-    # Mock sgmllib enough to allow subclassing later on
-    class sgmllib(object):
-        class SGMLParser(object):
-            def goahead(self, i):
-                pass
-
-            def parse_starttag(self, i):
-                pass
-
-else:
-    _SGML_AVAILABLE = 1
-
-    # sgmllib defines a number of module-level regular expressions that are
-    # insufficient for the XML parsing feedparser needs. Rather than modify
-    # the variables directly in sgmllib, they're defined here using the same
-    # names, and the compiled code objects of several sgmllib.SGMLParser
-    # methods are copied into _BaseHTMLProcessor so that they execute in
-    # feedparser's scope instead of sgmllib's scope.
-    charref = re.compile(r"&#(\d+|[xX][0-9a-fA-F]+);")
-    tagfind = re.compile(r"[a-zA-Z][-_.:a-zA-Z0-9]*")
-    attrfind = re.compile(
-        r"\s*([a-zA-Z_][-:.a-zA-Z_0-9]*)[$]?(\s*=\s*"
-        r'(\'[^\']*\'|"[^"]*"|[][\-a-zA-Z0-9./,:;+*%?!&$\(\)_#=~\'"@]*))?'
-    )
-
-    # Unfortunately, these must be copied over to prevent NameError exceptions
-    entityref = sgmllib.entityref
-    incomplete = sgmllib.incomplete
-    interesting = sgmllib.interesting
-    shorttag = sgmllib.shorttag
-    shorttagopen = sgmllib.shorttagopen
-    starttagopen = sgmllib.starttagopen
-
-    class _EndBracketRegEx:
-        def __init__(self):
-            # Overriding the built-in sgmllib.endbracket regex allows the
-            # parser to find angle brackets embedded in element attributes.
-            self.endbracket = re.compile(
-                r"""([^'"<>]|"[^"]*"(?=>|/|\s|\w+=)|'[^']*'(?=>|/|\s|\w+=))*(?=[<>])|.*?(?=[<>])"""
-            )
-
-        def search(self, target, index=0):
-            match = self.endbracket.match(target, index)
-            if match is not None:
-                # Returning a new object in the calling thread's context
-                # resolves a thread-safety.
-                return EndBracketMatch(match)
-            return None
-
-    class EndBracketMatch:
-        def __init__(self, match):
-            self.match = match
-
-        def start(self, n):
-            return self.match.end(n)
-
-    endbracket = _EndBracketRegEx()
-
+import xml.sax
+import xml.sax.handler
+import xml.sax.xmlreader
+from xml.sax.saxutils import escape as _xmlescape
 
 # iconv_codec provides support for more character encodings.
 # It's available from http://cjkpython.i18n.org/
@@ -487,33 +355,33 @@ class FeedParserDict(dict):
 
 
 _cp1252 = {
-    128: unichr(8364),  # euro sign
-    130: unichr(8218),  # single low-9 quotation mark
-    131: unichr(402),  # latin small letter f with hook
-    132: unichr(8222),  # double low-9 quotation mark
-    133: unichr(8230),  # horizontal ellipsis
-    134: unichr(8224),  # dagger
-    135: unichr(8225),  # double dagger
-    136: unichr(710),  # modifier letter circumflex accent
-    137: unichr(8240),  # per mille sign
-    138: unichr(352),  # latin capital letter s with caron
-    139: unichr(8249),  # single left-pointing angle quotation mark
-    140: unichr(338),  # latin capital ligature oe
-    142: unichr(381),  # latin capital letter z with caron
-    145: unichr(8216),  # left single quotation mark
-    146: unichr(8217),  # right single quotation mark
-    147: unichr(8220),  # left double quotation mark
-    148: unichr(8221),  # right double quotation mark
-    149: unichr(8226),  # bullet
-    150: unichr(8211),  # en dash
-    151: unichr(8212),  # em dash
-    152: unichr(732),  # small tilde
-    153: unichr(8482),  # trade mark sign
-    154: unichr(353),  # latin small letter s with caron
-    155: unichr(8250),  # single right-pointing angle quotation mark
-    156: unichr(339),  # latin small ligature oe
-    158: unichr(382),  # latin small letter z with caron
-    159: unichr(376),  # latin capital letter y with diaeresis
+    128: chr(8364),  # euro sign
+    130: chr(8218),  # single low-9 quotation mark
+    131: chr(402),  # latin small letter f with hook
+    132: chr(8222),  # double low-9 quotation mark
+    133: chr(8230),  # horizontal ellipsis
+    134: chr(8224),  # dagger
+    135: chr(8225),  # double dagger
+    136: chr(710),  # modifier letter circumflex accent
+    137: chr(8240),  # per mille sign
+    138: chr(352),  # latin capital letter s with caron
+    139: chr(8249),  # single left-pointing angle quotation mark
+    140: chr(338),  # latin capital ligature oe
+    142: chr(381),  # latin capital letter z with caron
+    145: chr(8216),  # left single quotation mark
+    146: chr(8217),  # right single quotation mark
+    147: chr(8220),  # left double quotation mark
+    148: chr(8221),  # right double quotation mark
+    149: chr(8226),  # bullet
+    150: chr(8211),  # en dash
+    151: chr(8212),  # em dash
+    152: chr(732),  # small tilde
+    153: chr(8482),  # trade mark sign
+    154: chr(353),  # latin small letter s with caron
+    155: chr(8250),  # single right-pointing angle quotation mark
+    156: chr(339),  # latin small ligature oe
+    158: chr(382),  # latin small letter z with caron
+    159: chr(376),  # latin capital letter y with diaeresis
 }
 
 _urifixer = re.compile(r"^([A-Za-z][A-Za-z0-9+-.]*://)(/*)(.*?)")
@@ -521,15 +389,10 @@ _urifixer = re.compile(r"^([A-Za-z][A-Za-z0-9+-.]*://)(/*)(.*?)")
 
 def _urljoin(base, uri):
     uri = _urifixer.sub(r"\1\3", uri)
-    if not isinstance(uri, unicode):
-        uri = uri.decode("utf-8", "ignore")
     try:
-        uri = urlparse.urljoin(base, uri)
+        return urllib.parse.urljoin(base, uri)
     except ValueError:
-        uri = ""
-    if not isinstance(uri, unicode):
-        return uri.decode("utf-8", "ignore")
-    return uri
+        return ""
 
 
 class _FeedParserMixin:
@@ -701,13 +564,6 @@ class _FeedParserMixin:
     def _normalize_attributes(self, kv):
         k = kv[0].lower()
         v = k in ("rel", "type") and kv[1].lower() or kv[1]
-        # the sgml parser doesn't handle entities in attributes, nor
-        # does it pass the attribute values through as unicode, while
-        # strict xml parsers do -- account for this difference
-        if isinstance(self, _LooseFeedParser):
-            v = v.replace("&amp;", "&")
-            if not isinstance(v, unicode):
-                v = v.decode("utf-8")
         return (k, v)
 
     def unknown_starttag(self, tag, attrs):
@@ -715,13 +571,11 @@ class _FeedParserMixin:
         self.depth += 1
 
         # normalize attrs
-        attrs = map(self._normalize_attributes, attrs)
+        attrs = [self._normalize_attributes(kv) for kv in attrs]
 
         # track xml:base and xml:lang
         attrsD = dict(attrs)
         baseuri = attrsD.get("xml:base", attrsD.get("base")) or self.baseuri
-        if not isinstance(baseuri, unicode):
-            baseuri = baseuri.decode(self.encoding, "ignore")
         # ensure that self.baseuri is always an absolute URI that
         # uses a whitelisted URI scheme (e.g. not `javscript:`)
         if self.baseuri:
@@ -850,40 +704,6 @@ class _FeedParserMixin:
 
         self.depth -= 1
 
-    def handle_charref(self, ref):
-        # called for each character reference, e.g. for '&#160;', ref will be '160'
-        if not self.elementstack:
-            return
-        ref = ref.lower()
-        if ref in ("34", "38", "39", "60", "62", "x22", "x26", "x27", "x3c", "x3e"):
-            text = "&#%s;" % ref
-        else:
-            if ref[0] == "x":
-                c = int(ref[1:], 16)
-            else:
-                c = int(ref)
-            text = unichr(c).encode("utf-8")
-        self.elementstack[-1][2].append(text)
-
-    def handle_entityref(self, ref):
-        # called for each entity reference, e.g. for '&copy;', ref will be 'copy'
-        if not self.elementstack:
-            return
-        if ref in ("lt", "gt", "quot", "amp", "apos"):
-            text = "&%s;" % ref
-        elif ref in self.entities:
-            text = self.entities[ref]
-            if text.startswith("&#") and text.endswith(";"):
-                return self.handle_entityref(text)
-        else:
-            try:
-                name2codepoint[ref]
-            except KeyError:
-                text = "&%s;" % ref
-            else:
-                text = unichr(name2codepoint[ref]).encode("utf-8")
-        self.elementstack[-1][2].append(text)
-
     def handle_data(self, text, escape=1):
         # called for each block of plain text, i.e. outside of any tag and
         # not containing any character or entity references
@@ -892,35 +712,6 @@ class _FeedParserMixin:
         if escape and self.contentparams.get("type") == "application/xhtml+xml":
             text = _xmlescape(text)
         self.elementstack[-1][2].append(text)
-
-    def handle_comment(self, text):
-        # called for each comment, e.g. <!-- insert message here -->
-        pass
-
-    def handle_pi(self, text):
-        # called for each processing instruction, e.g. <?instruction>
-        pass
-
-    def handle_decl(self, text):
-        pass
-
-    def parse_declaration(self, i):
-        # override internal declaration handler to handle CDATA blocks
-        if self.rawdata[i : i + 9] == "<![CDATA[":
-            k = self.rawdata.find("]]>", i)
-            if k == -1:
-                # CDATA block began but didn't finish
-                k = len(self.rawdata)
-                return k
-            self.handle_data(_xmlescape(self.rawdata[i + 9 : k]), 0)
-            return k + 3
-        else:
-            k = self.rawdata.find(">", i)
-            if k >= 0:
-                return k + 1
-            else:
-                # We have an incomplete CDATA block.
-                return k
 
     def mapContentType(self, contentType):
         contentType = contentType.lower()
@@ -1001,11 +792,6 @@ class _FeedParserMixin:
                 else:
                     pieces = pieces[1:-1]
 
-        # Ensure each piece is a str for Python 3
-        for i, v in enumerate(pieces):
-            if not isinstance(v, unicode):
-                pieces[i] = v.decode("utf-8")
-
         output = "".join(pieces)
         if stripWhitespace:
             output = output.strip()
@@ -1013,17 +799,12 @@ class _FeedParserMixin:
             return output
 
         # decode base64 content
-        if base64 and self.contentparams.get("base64", 0):
+        if self.contentparams.get("base64", 0):
             try:
-                output = _base64decode(output)
-            except binascii.Error:
+                output = base64.decodebytes(output.encode("utf-8")).decode("utf-8")
+            except ValueError:
+                # not base64, or not text
                 pass
-            except binascii.Incomplete:
-                pass
-            except TypeError:
-                # In Python 3, base64 takes and outputs bytes, not str
-                # This may not be the most correct way to accomplish this
-                output = _base64decode(output.encode("utf-8")).decode("utf-8")
 
         # resolve relative URIs
         if (element in self.can_be_relative_uri) and output:
@@ -1058,39 +839,23 @@ class _FeedParserMixin:
             self.mapContentType(self.contentparams.get("type", "text/html"))
             in self.html_types
         )
-        # resolve relative URIs within embedded markup
-        if is_htmlish and RESOLVE_RELATIVE_URIS:
-            if element in self.can_contain_relative_uris:
-                output = _resolveRelativeURIs(
-                    output,
-                    self.baseuri,
-                    self.encoding,
-                    self.contentparams.get("type", "text/html"),
-                )
-
-        # sanitize embedded markup
-        if is_htmlish and SANITIZE_HTML:
-            if element in self.can_contain_dangerous_markup:
-                output = _sanitizeHTML(
-                    output, self.encoding, self.contentparams.get("type", "text/html")
-                )
-
-        if self.encoding and not isinstance(output, unicode):
-            output = output.decode(self.encoding, "ignore")
+        # resolve relative URIs within embedded markup, and sanitize it
+        if is_htmlish:
+            resolve = RESOLVE_RELATIVE_URIS and element in self.can_contain_relative_uris
+            sanitize = SANITIZE_HTML and element in self.can_contain_dangerous_markup
+            if resolve or sanitize:
+                output = _clean_html(output, self.baseuri if resolve else None, sanitize)
 
         # address common error where people take data that is already
         # utf-8, presume that it is iso-8859-1, and re-encode it.
-        if self.encoding in ("utf-8", "utf-8_INVALID_PYTHON_3") and isinstance(
-            output, unicode
-        ):
+        if self.encoding == "utf-8":
             try:
                 output = output.encode("iso-8859-1").decode("utf-8")
             except (UnicodeEncodeError, UnicodeDecodeError):
                 pass
 
         # map win-1252 extensions to the proper code points
-        if isinstance(output, unicode):
-            output = output.translate(_cp1252)
+        output = output.translate(_cp1252)
 
         # categories/tags/keywords/whatever are handled in _end_category or _end_tags or _end_itunes_keywords
         if element in ("category", "tags", "itunes_keywords"):
@@ -1178,14 +943,11 @@ class _FeedParserMixin:
             return
 
         # all tags must be in a restricted subset of valid HTML tags
-        if filter(
-            lambda t: t.lower() not in _HTMLSanitizer.acceptable_elements,
-            re.findall(r"</?(\w+)", s),
-        ):
+        if any(t.lower() not in _HTMLCleaner.html_elements for t in re.findall(r"</?(\w+)", s)):
             return
 
         # all entities must have been defined as valid HTML entities
-        if filter(lambda e: e not in entitydefs.keys(), re.findall(r"&(\w+);", s)):
+        if any(e not in entitydefs for e in re.findall(r"&(\w+);", s)):
             return
 
         return 1
@@ -2202,422 +1964,111 @@ class _FeedParserMixin:
             context["chapters"].append(FeedParserDict(attrsD))
 
 
-if _XML_AVAILABLE:
-
-    class _StrictFeedParser(_FeedParserMixin, xml.sax.handler.ContentHandler):
-        def __init__(self, baseuri, baselang, encoding):
-            xml.sax.handler.ContentHandler.__init__(self)
-            _FeedParserMixin.__init__(self, baseuri, baselang, encoding)
-            self.bozo = 0
-            self.exc = None
-            self.decls = {}
-
-        def startPrefixMapping(self, prefix, uri):
-            if not uri:
-                return
-            # Jython uses '' instead of None; standardize on None
-            prefix = prefix or None
-            self.trackNamespace(prefix, uri)
-            if prefix and uri == "http://www.w3.org/1999/xlink":
-                self.decls["xmlns:" + prefix] = uri
-
-        def startElementNS(self, name, qname, attrs):
-            namespace, localname = name
-            lowernamespace = str(namespace or "").lower()
-            if lowernamespace.find("backend.userland.com/rss") != -1:
-                # match any backend.userland.com namespace
-                namespace = "http://backend.userland.com/rss"
-                lowernamespace = namespace
-            if qname and qname.find(":") > 0:
-                givenprefix = qname.split(":")[0]
-            else:
-                givenprefix = None
-            prefix = self._matchnamespaces.get(lowernamespace, givenprefix)
-            if (
-                givenprefix
-                and (prefix == None or (prefix == "" and lowernamespace == ""))
-                and givenprefix not in self.namespacesInUse
-            ):
-                raise UndeclaredNamespace(
-                    "'%s' is not associated with a namespace" % givenprefix
-                )
-            localname = str(localname).lower()
-
-            # qname implementation is horribly broken in Python 2.1 (it
-            # doesn't report any), and slightly broken in Python 2.2 (it
-            # doesn't report the xml: namespace). So we match up namespaces
-            # with a known list first, and then possibly override them with
-            # the qnames the SAX parser gives us (if indeed it gives us any
-            # at all).  Thanks to MatejC for helping me test this and
-            # tirelessly telling me that it didn't work yet.
-            attrsD, self.decls = self.decls, {}
-            if (
-                localname == "math"
-                and namespace == "http://www.w3.org/1998/Math/MathML"
-            ):
-                attrsD["xmlns"] = namespace
-            if localname == "svg" and namespace == "http://www.w3.org/2000/svg":
-                attrsD["xmlns"] = namespace
-
-            if prefix:
-                localname = prefix.lower() + ":" + localname
-            elif namespace and not qname:  # Expat
-                for name, value in self.namespacesInUse.items():
-                    if name and value == namespace:
-                        localname = name + ":" + localname
-                        break
-
-            for (namespace, attrlocalname), attrvalue in attrs.items():
-                lowernamespace = (namespace or "").lower()
-                prefix = self._matchnamespaces.get(lowernamespace, "")
-                if prefix:
-                    attrlocalname = prefix + ":" + attrlocalname
-                attrsD[str(attrlocalname).lower()] = attrvalue
-            for qname in attrs.getQNames():
-                attrsD[str(qname).lower()] = attrs.getValueByQName(qname)
-            localname = str(localname).lower()
-            self.unknown_starttag(localname, attrsD.items())
-
-        def characters(self, text):
-            self.handle_data(text)
-
-        def endElementNS(self, name, qname):
-            namespace, localname = name
-            lowernamespace = str(namespace or "").lower()
-            if qname and qname.find(":") > 0:
-                givenprefix = qname.split(":")[0]
-            else:
-                givenprefix = ""
-            prefix = self._matchnamespaces.get(lowernamespace, givenprefix)
-            if prefix:
-                localname = prefix + ":" + localname
-            elif namespace and not qname:  # Expat
-                for name, value in self.namespacesInUse.items():
-                    if name and value == namespace:
-                        localname = name + ":" + localname
-                        break
-            localname = str(localname).lower()
-            self.unknown_endtag(localname)
-
-        def error(self, exc):
-            self.bozo = 1
-            self.exc = exc
-
-        # drv_libxml2 calls warning() in some cases
-        warning = error
-
-        def fatalError(self, exc):
-            self.error(exc)
-            raise exc
-
-
-class _BaseHTMLProcessor(sgmllib.SGMLParser):
-    special = re.compile(r"""[<>'"]""")
-    bare_ampersand = re.compile(r"&(?!#\d+;|#x[0-9a-fA-F]+;|\w+;)")
-    elements_no_end_tag = set(
-        [
-            "area",
-            "base",
-            "basefont",
-            "br",
-            "col",
-            "command",
-            "embed",
-            "frame",
-            "hr",
-            "img",
-            "input",
-            "isindex",
-            "keygen",
-            "link",
-            "meta",
-            "param",
-            "source",
-            "track",
-            "wbr",
-        ]
-    )
-
-    def __init__(self, encoding, _type):
-        self.encoding = encoding
-        self._type = _type
-        sgmllib.SGMLParser.__init__(self)
-
-    def reset(self):
-        self.pieces = []
-        sgmllib.SGMLParser.reset(self)
-
-    def _shorttag_replace(self, match):
-        tag = match.group(1)
-        if tag in self.elements_no_end_tag:
-            return "<" + tag + " />"
-        else:
-            return "<" + tag + "></" + tag + ">"
-
-    # By declaring these methods and overriding their compiled code
-    # with the code from sgmllib, the original code will execute in
-    # feedparser's scope instead of sgmllib's. This means that the
-    # `tagfind` and `charref` regular expressions will be found as
-    # they're declared above, not as they're declared in sgmllib.
-    def goahead(self, i):
-        pass
-
-    goahead.func_code = sgmllib.SGMLParser.goahead.func_code
-
-    def __parse_starttag(self, i):
-        pass
-
-    __parse_starttag.func_code = sgmllib.SGMLParser.parse_starttag.func_code
-
-    def parse_starttag(self, i):
-        j = self.__parse_starttag(i)
-        if self._type == "application/xhtml+xml":
-            if j > 2 and self.rawdata[j - 2 : j] == "/>":
-                self.unknown_endtag(self.lasttag)
-        return j
-
-    def feed(self, data):
-        data = re.compile(r"<!((?!DOCTYPE|--|\[))", re.IGNORECASE).sub(r"&lt;!\1", data)
-        data = re.sub(r"<([^<>\s]+?)\s*/>", self._shorttag_replace, data)
-        data = data.replace("&#39;", "'")
-        data = data.replace("&#34;", '"')
-        try:
-            bytes
-            if bytes is str:
-                raise NameError
-            self.encoding = self.encoding + "_INVALID_PYTHON_3"
-        except NameError:
-            if self.encoding and isinstance(data, unicode):
-                data = data.encode(self.encoding)
-        sgmllib.SGMLParser.feed(self, data)
-        sgmllib.SGMLParser.close(self)
-
-    def normalize_attrs(self, attrs):
-        if not attrs:
-            return attrs
-        # utility method to be called by descendants
-        attrs = dict([(k.lower(), v) for k, v in attrs]).items()
-        attrs = [(k, k in ("rel", "type") and v.lower() or v) for k, v in attrs]
-        attrs.sort()
-        return attrs
-
-    def unknown_starttag(self, tag, attrs):
-        # called for each start tag
-        # attrs is a list of (attr, value) tuples
-        # e.g. for <pre class='screen'>, tag='pre', attrs=[('class', 'screen')]
-        uattrs = []
-        strattrs = ""
-        if attrs:
-            for key, value in attrs:
-                value = (
-                    value.replace(">", "&gt;")
-                    .replace("<", "&lt;")
-                    .replace('"', "&quot;")
-                )
-                value = self.bare_ampersand.sub("&amp;", value)
-                # thanks to Kevin Marks for this breathtaking hack to deal with (valid) high-bit attribute values in UTF-8 feeds
-                if not isinstance(value, unicode):
-                    value = value.decode(self.encoding, "ignore")
-                try:
-                    # Currently, in Python 3 the key is already a str, and cannot be decoded again
-                    uattrs.append((unicode(key, self.encoding), value))
-                except TypeError:
-                    uattrs.append((key, value))
-            strattrs = "".join([' %s="%s"' % (key, value) for key, value in uattrs])
-            if self.encoding:
-                try:
-                    strattrs = strattrs.encode(self.encoding)
-                except (UnicodeEncodeError, LookupError):
-                    pass
-        if tag in self.elements_no_end_tag:
-            self.pieces.append("<%s%s />" % (tag, strattrs))
-        else:
-            self.pieces.append("<%s%s>" % (tag, strattrs))
-
-    def unknown_endtag(self, tag):
-        # called for each end tag, e.g. for </pre>, tag will be 'pre'
-        # Reconstruct the original end tag.
-        if tag not in self.elements_no_end_tag:
-            self.pieces.append("</%s>" % tag)
-
-    def handle_charref(self, ref):
-        # called for each character reference, e.g. for '&#160;', ref will be '160'
-        # Reconstruct the original character reference.
-        ref = ref.lower()
-        if ref.startswith("x"):
-            value = int(ref[1:], 16)
-        else:
-            value = int(ref)
-
-        if value in _cp1252:
-            self.pieces.append("&#%s;" % hex(ord(_cp1252[value]))[1:])
-        else:
-            self.pieces.append("&#%s;" % ref)
-
-    def handle_entityref(self, ref):
-        # called for each entity reference, e.g. for '&copy;', ref will be 'copy'
-        # Reconstruct the original entity reference.
-        if ref in name2codepoint or ref == "apos":
-            self.pieces.append("&%s;" % ref)
-        else:
-            self.pieces.append("&amp;%s" % ref)
-
-    def handle_data(self, text):
-        # called for each block of plain text, i.e. outside of any tag and
-        # not containing any character or entity references
-        # Store the original text verbatim.
-        self.pieces.append(text)
-
-    def handle_comment(self, text):
-        # called for each HTML comment, e.g. <!-- insert Javascript code here -->
-        # Reconstruct the original comment.
-        self.pieces.append("<!--%s-->" % text)
-
-    def handle_pi(self, text):
-        # called for each processing instruction, e.g. <?instruction>
-        # Reconstruct original processing instruction.
-        self.pieces.append("<?%s>" % text)
-
-    def handle_decl(self, text):
-        # called for the DOCTYPE, if present, e.g.
-        # <!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"
-        #     "http://www.w3.org/TR/html4/loose.dtd">
-        # Reconstruct original DOCTYPE
-        self.pieces.append("<!%s>" % text)
-
-    _new_declname_match = re.compile(r"[a-zA-Z][-_.a-zA-Z0-9:]*\s*").match
-
-    def _scan_name(self, i, declstartpos):
-        rawdata = self.rawdata
-        n = len(rawdata)
-        if i == n:
-            return None, -1
-        m = self._new_declname_match(rawdata, i)
-        if m:
-            s = m.group()
-            name = s.strip()
-            if (i + len(s)) == n:
-                return None, -1  # end of buffer
-            return name.lower(), m.end()
-        else:
-            self.handle_data(rawdata)
-            #            self.updatepos(declstartpos, i)
-            return None, -1
-
-    def convert_charref(self, name):
-        return "&#%s;" % name
-
-    def convert_entityref(self, name):
-        return "&%s;" % name
-
-    def output(self):
-        """Return processed HTML as a single string"""
-        return "".join([str(p) for p in self.pieces])
-
-    def parse_declaration(self, i):
-        try:
-            return sgmllib.SGMLParser.parse_declaration(self, i)
-        except sgmllib.SGMLParseError:
-            # escape the doctype declaration and continue parsing
-            self.handle_data("&lt;")
-            return i + 1
-
-
-class _LooseFeedParser(_FeedParserMixin, _BaseHTMLProcessor):
-    def __init__(self, baseuri, baselang, encoding, entities):
-        sgmllib.SGMLParser.__init__(self)
+class _StrictFeedParser(_FeedParserMixin, xml.sax.handler.ContentHandler):
+    def __init__(self, baseuri, baselang, encoding):
+        xml.sax.handler.ContentHandler.__init__(self)
         _FeedParserMixin.__init__(self, baseuri, baselang, encoding)
-        _BaseHTMLProcessor.__init__(self, encoding, "application/xhtml+xml")
-        self.entities = entities
+        self.bozo = 0
+        self.exc = None
+        self.decls = {}
 
-    def decodeEntities(self, element, data):
-        data = data.replace("&#60;", "&lt;")
-        data = data.replace("&#x3c;", "&lt;")
-        data = data.replace("&#x3C;", "&lt;")
-        data = data.replace("&#62;", "&gt;")
-        data = data.replace("&#x3e;", "&gt;")
-        data = data.replace("&#x3E;", "&gt;")
-        data = data.replace("&#38;", "&amp;")
-        data = data.replace("&#x26;", "&amp;")
-        data = data.replace("&#34;", "&quot;")
-        data = data.replace("&#x22;", "&quot;")
-        data = data.replace("&#39;", "&apos;")
-        data = data.replace("&#x27;", "&apos;")
-        if not self.contentparams.get("type", "xml").endswith("xml"):
-            data = data.replace("&lt;", "<")
-            data = data.replace("&gt;", ">")
-            data = data.replace("&amp;", "&")
-            data = data.replace("&quot;", '"')
-            data = data.replace("&apos;", "'")
-            data = data.replace("&#x2f;", "/")
-            data = data.replace("&#x2F;", "/")
-        return data
+    def startPrefixMapping(self, prefix, uri):
+        if not uri:
+            return
+        # Jython uses '' instead of None; standardize on None
+        prefix = prefix or None
+        self.trackNamespace(prefix, uri)
+        if prefix and uri == "http://www.w3.org/1999/xlink":
+            self.decls["xmlns:" + prefix] = uri
 
-    def strattrs(self, attrs):
-        return "".join([' %s="%s"' % (n, v.replace('"', "&quot;")) for n, v in attrs])
-
-
-class _RelativeURIResolver(_BaseHTMLProcessor):
-    relative_uris = set(
-        [
-            ("a", "href"),
-            ("applet", "codebase"),
-            ("area", "href"),
-            ("audio", "src"),
-            ("blockquote", "cite"),
-            ("body", "background"),
-            ("del", "cite"),
-            ("form", "action"),
-            ("frame", "longdesc"),
-            ("frame", "src"),
-            ("iframe", "longdesc"),
-            ("iframe", "src"),
-            ("head", "profile"),
-            ("img", "longdesc"),
-            ("img", "src"),
-            ("img", "usemap"),
-            ("input", "src"),
-            ("input", "usemap"),
-            ("ins", "cite"),
-            ("link", "href"),
-            ("object", "classid"),
-            ("object", "codebase"),
-            ("object", "data"),
-            ("object", "usemap"),
-            ("q", "cite"),
-            ("script", "src"),
-            ("source", "src"),
-            ("video", "poster"),
-            ("video", "src"),
-        ]
-    )
-
-    def __init__(self, baseuri, encoding, _type):
-        _BaseHTMLProcessor.__init__(self, encoding, _type)
-        self.baseuri = baseuri
-
-    def resolveURI(self, uri):
-        return _makeSafeAbsoluteURI(self.baseuri, uri.strip())
-
-    def unknown_starttag(self, tag, attrs):
-        attrs = self.normalize_attrs(attrs)
-        attrs = [
-            (
-                key,
-                ((tag, key) in self.relative_uris) and self.resolveURI(value) or value,
+    def startElementNS(self, name, qname, attrs):
+        namespace, localname = name
+        lowernamespace = str(namespace or "").lower()
+        if lowernamespace.find("backend.userland.com/rss") != -1:
+            # match any backend.userland.com namespace
+            namespace = "http://backend.userland.com/rss"
+            lowernamespace = namespace
+        if qname and qname.find(":") > 0:
+            givenprefix = qname.split(":")[0]
+        else:
+            givenprefix = None
+        prefix = self._matchnamespaces.get(lowernamespace, givenprefix)
+        if (
+            givenprefix
+            and (prefix == None or (prefix == "" and lowernamespace == ""))
+            and givenprefix not in self.namespacesInUse
+        ):
+            raise UndeclaredNamespace(
+                "'%s' is not associated with a namespace" % givenprefix
             )
-            for key, value in attrs
-        ]
-        _BaseHTMLProcessor.unknown_starttag(self, tag, attrs)
+        localname = str(localname).lower()
 
+        # qname implementation is horribly broken in Python 2.1 (it
+        # doesn't report any), and slightly broken in Python 2.2 (it
+        # doesn't report the xml: namespace). So we match up namespaces
+        # with a known list first, and then possibly override them with
+        # the qnames the SAX parser gives us (if indeed it gives us any
+        # at all).  Thanks to MatejC for helping me test this and
+        # tirelessly telling me that it didn't work yet.
+        attrsD, self.decls = self.decls, {}
+        if (
+            localname == "math"
+            and namespace == "http://www.w3.org/1998/Math/MathML"
+        ):
+            attrsD["xmlns"] = namespace
+        if localname == "svg" and namespace == "http://www.w3.org/2000/svg":
+            attrsD["xmlns"] = namespace
 
-def _resolveRelativeURIs(htmlSource, baseURI, encoding, _type):
-    if not _SGML_AVAILABLE:
-        return htmlSource
+        if prefix:
+            localname = prefix.lower() + ":" + localname
+        elif namespace and not qname:  # Expat
+            for name, value in self.namespacesInUse.items():
+                if name and value == namespace:
+                    localname = name + ":" + localname
+                    break
 
-    p = _RelativeURIResolver(baseURI, encoding, _type)
-    p.feed(htmlSource)
-    return p.output()
+        for (namespace, attrlocalname), attrvalue in attrs.items():
+            lowernamespace = (namespace or "").lower()
+            prefix = self._matchnamespaces.get(lowernamespace, "")
+            if prefix:
+                attrlocalname = prefix + ":" + attrlocalname
+            attrsD[str(attrlocalname).lower()] = attrvalue
+        for qname in attrs.getQNames():
+            attrsD[str(qname).lower()] = attrs.getValueByQName(qname)
+        localname = str(localname).lower()
+        self.unknown_starttag(localname, attrsD.items())
+
+    def characters(self, text):
+        self.handle_data(text)
+
+    def endElementNS(self, name, qname):
+        namespace, localname = name
+        lowernamespace = str(namespace or "").lower()
+        if qname and qname.find(":") > 0:
+            givenprefix = qname.split(":")[0]
+        else:
+            givenprefix = ""
+        prefix = self._matchnamespaces.get(lowernamespace, givenprefix)
+        if prefix:
+            localname = prefix + ":" + localname
+        elif namespace and not qname:  # Expat
+            for name, value in self.namespacesInUse.items():
+                if name and value == namespace:
+                    localname = name + ":" + localname
+                    break
+        localname = str(localname).lower()
+        self.unknown_endtag(localname)
+
+    def error(self, exc):
+        self.bozo = 1
+        self.exc = exc
+
+    # drv_libxml2 calls warning() in some cases
+    warning = error
+
+    def fatalError(self, exc):
+        self.error(exc)
+        raise exc
 
 
 def _makeSafeAbsoluteURI(base, rel=None):
@@ -2628,892 +2079,164 @@ def _makeSafeAbsoluteURI(base, rel=None):
         return rel or ""
     if not rel:
         try:
-            scheme = urlparse.urlparse(base)[0]
+            scheme = urllib.parse.urlparse(base)[0]
         except ValueError:
             return ""
         if not scheme or scheme in ACCEPTABLE_URI_SCHEMES:
             return base
         return ""
     uri = _urljoin(base, rel)
-    if uri.strip().split(":", 1)[0] not in ACCEPTABLE_URI_SCHEMES:
+    if uri.strip().split(":", 1)[0].lower() not in ACCEPTABLE_URI_SCHEMES:
         return ""
     return uri
 
 
-class _HTMLSanitizer(_BaseHTMLProcessor):
-    acceptable_elements = set(
-        [
-            "a",
-            "abbr",
-            "acronym",
-            "address",
-            "area",
-            "article",
-            "aside",
-            "audio",
-            "b",
-            "big",
-            "blockquote",
-            "br",
-            "button",
-            "canvas",
-            "caption",
-            "center",
-            "cite",
-            "code",
-            "col",
-            "colgroup",
-            "command",
-            "datagrid",
-            "datalist",
-            "dd",
-            "del",
-            "details",
-            "dfn",
-            "dialog",
-            "dir",
-            "div",
-            "dl",
-            "dt",
-            "em",
-            "event-source",
-            "fieldset",
-            "figcaption",
-            "figure",
-            "footer",
-            "font",
-            "form",
-            "header",
-            "h1",
-            "h2",
-            "h3",
-            "h4",
-            "h5",
-            "h6",
-            "hr",
-            "i",
-            "img",
-            "input",
-            "ins",
-            "keygen",
-            "kbd",
-            "label",
-            "legend",
-            "li",
-            "m",
-            "map",
-            "menu",
-            "meter",
-            "multicol",
-            "nav",
-            "nextid",
-            "ol",
-            "output",
-            "optgroup",
-            "option",
-            "p",
-            "pre",
-            "progress",
-            "q",
-            "s",
-            "samp",
-            "section",
-            "select",
-            "small",
-            "sound",
-            "source",
-            "spacer",
-            "span",
-            "strike",
-            "strong",
-            "sub",
-            "sup",
-            "table",
-            "tbody",
-            "td",
-            "textarea",
-            "time",
-            "tfoot",
-            "th",
-            "thead",
-            "tr",
-            "tt",
-            "u",
-            "ul",
-            "var",
-            "video",
-            "noscript",
-        ]
+class _HTMLCleaner(HTMLParser):
+    """
+    Rewrites the HTML found inside a feed: resolves relative URIs and, if asked,
+    keeps only known elements and attributes. What is kept is always written
+    escaped, from the decoded values the parser returns. A feed comes from
+    someone else, so what is not listed here is dropped: scripts, styles, forms,
+    frames, SVG and MathML included.
+    """
+
+    # elements of HTML, used to tell HTML from plain text
+    html_elements = frozenset(
+        """
+        a abbr acronym address area article aside audio b big blockquote br button
+        canvas caption center cite code col colgroup command datagrid datalist dd del
+        details dfn dialog dir div dl dt em event-source fieldset figcaption figure font
+        footer form h1 h2 h3 h4 h5 h6 header hr i img input ins kbd keygen label legend
+        li m map menu meter multicol nav nextid noscript ol optgroup option output p pre
+        progress q s samp section select small sound source spacer span strike strong
+        sub sup table tbody td textarea tfoot th thead time tr tt u ul var video
+        """.split()
     )
-
-    acceptable_attributes = set(
-        [
-            "abbr",
-            "accept",
-            "accept-charset",
-            "accesskey",
-            "action",
-            "align",
-            "alt",
-            "autocomplete",
-            "autofocus",
-            "axis",
-            "background",
-            "balance",
-            "bgcolor",
-            "bgproperties",
-            "border",
-            "bordercolor",
-            "bordercolordark",
-            "bordercolorlight",
-            "bottompadding",
-            "cellpadding",
-            "cellspacing",
-            "ch",
-            "challenge",
-            "char",
-            "charoff",
-            "choff",
-            "charset",
-            "checked",
-            "cite",
-            "class",
-            "clear",
-            "color",
-            "cols",
-            "colspan",
-            "compact",
-            "contenteditable",
-            "controls",
-            "coords",
-            "data",
-            "datafld",
-            "datapagesize",
-            "datasrc",
-            "datetime",
-            "default",
-            "delay",
-            "dir",
-            "disabled",
-            "draggable",
-            "dynsrc",
-            "enctype",
-            "end",
-            "face",
-            "for",
-            "form",
-            "frame",
-            "galleryimg",
-            "gutter",
-            "headers",
-            "height",
-            "hidefocus",
-            "hidden",
-            "high",
-            "href",
-            "hreflang",
-            "hspace",
-            "icon",
-            "id",
-            "inputmode",
-            "ismap",
-            "keytype",
-            "label",
-            "leftspacing",
-            "lang",
-            "list",
-            "longdesc",
-            "loop",
-            "loopcount",
-            "loopend",
-            "loopstart",
-            "low",
-            "lowsrc",
-            "max",
-            "maxlength",
-            "media",
-            "method",
-            "min",
-            "multiple",
-            "name",
-            "nohref",
-            "noshade",
-            "nowrap",
-            "open",
-            "optimum",
-            "pattern",
-            "ping",
-            "point-size",
-            "poster",
-            "pqg",
-            "preload",
-            "prompt",
-            "radiogroup",
-            "readonly",
-            "rel",
-            "repeat-max",
-            "repeat-min",
-            "replace",
-            "required",
-            "rev",
-            "rightspacing",
-            "rows",
-            "rowspan",
-            "rules",
-            "scope",
-            "selected",
-            "shape",
-            "size",
-            "span",
-            "src",
-            "start",
-            "step",
-            "summary",
-            "suppress",
-            "tabindex",
-            "target",
-            "template",
-            "title",
-            "toppadding",
-            "type",
-            "unselectable",
-            "usemap",
-            "urn",
-            "valign",
-            "value",
-            "variable",
-            "volume",
-            "vspace",
-            "vrml",
-            "width",
-            "wrap",
-            "xml:lang",
-        ]
+    allowed_elements = frozenset(
+        """
+        a abbr acronym address area article aside audio b bdi bdo big blockquote br
+        caption center cite code col colgroup data dd del details dfn dir div dl dt em
+        figcaption figure font footer h1 h2 h3 h4 h5 h6 header hgroup hr i img ins kbd
+        li m main map mark multicol nav ol p picture pre q rp rt ruby s samp section
+        small source spacer span strike strong sub summary sup table tbody td tfoot th
+        thead time tr track tt u ul var video wbr
+        """.split()
     )
-
-    unacceptable_elements_with_end_tag = set(["script", "applet", "style"])
-
-    acceptable_css_properties = set(
-        [
-            "azimuth",
-            "background-color",
-            "border-bottom-color",
-            "border-collapse",
-            "border-color",
-            "border-left-color",
-            "border-right-color",
-            "border-top-color",
-            "clear",
-            "color",
-            "cursor",
-            "direction",
-            "display",
-            "elevation",
-            "float",
-            "font",
-            "font-family",
-            "font-size",
-            "font-style",
-            "font-variant",
-            "font-weight",
-            "height",
-            "letter-spacing",
-            "line-height",
-            "overflow",
-            "pause",
-            "pause-after",
-            "pause-before",
-            "pitch",
-            "pitch-range",
-            "richness",
-            "speak",
-            "speak-header",
-            "speak-numeral",
-            "speak-punctuation",
-            "speech-rate",
-            "stress",
-            "text-align",
-            "text-decoration",
-            "text-indent",
-            "unicode-bidi",
-            "vertical-align",
-            "voice-family",
-            "volume",
-            "white-space",
-            "width",
-        ]
+    allowed_attributes = frozenset(
+        """
+        abbr align alt axis bgcolor border cellpadding cellspacing char charoff cite class color
+        cols colspan controls coords datetime default dir download face frame headers height
+        href hreflang hspace ismap kind label lang longdesc loop media muted noshade nowrap open
+        poster preload rel rev reversed rows rowspan rules scope shape size span src srclang
+        start summary title type usemap valign value vspace width xml:lang
+        """.split()
     )
-
-    # survey of common keywords found in feeds
-    acceptable_css_keywords = set(
-        [
-            "auto",
-            "aqua",
-            "black",
-            "block",
-            "blue",
-            "bold",
-            "both",
-            "bottom",
-            "brown",
-            "center",
-            "collapse",
-            "dashed",
-            "dotted",
-            "fuchsia",
-            "gray",
-            "green",
-            "!important",
-            "italic",
-            "left",
-            "lime",
-            "maroon",
-            "medium",
-            "none",
-            "navy",
-            "normal",
-            "nowrap",
-            "olive",
-            "pointer",
-            "purple",
-            "red",
-            "right",
-            "solid",
-            "silver",
-            "teal",
-            "top",
-            "transparent",
-            "underline",
-            "white",
-            "yellow",
-        ]
+    # every attribute holding one URI, allowed or not
+    uri_attributes = frozenset(
+        """
+        action background cite classid codebase data formaction href longdesc poster profile src
+        usemap xlink:href
+        """.split()
     )
-
-    valid_css_values = re.compile(
-        r"^(#[0-9a-f]+|rgb\(\d+%?,\d*%?,?\d*%?\)?|"
-        + r"\d{0,2}\.?\d{0,2}(cm|em|ex|in|mm|pc|pt|px|%|,|\))?)$"
+    # elements dropped with all they contain
+    dropped_with_content = frozenset(
+        """
+        applet iframe math noembed noframes object plaintext script style svg template title xmp
+        """.split()
     )
-
-    mathml_elements = set(
-        [
-            "annotation",
-            "annotation-xml",
-            "maction",
-            "maligngroup",
-            "malignmark",
-            "math",
-            "menclose",
-            "merror",
-            "mfenced",
-            "mfrac",
-            "mglyph",
-            "mi",
-            "mlabeledtr",
-            "mlongdiv",
-            "mmultiscripts",
-            "mn",
-            "mo",
-            "mover",
-            "mpadded",
-            "mphantom",
-            "mprescripts",
-            "mroot",
-            "mrow",
-            "ms",
-            "mscarries",
-            "mscarry",
-            "msgroup",
-            "msline",
-            "mspace",
-            "msqrt",
-            "msrow",
-            "mstack",
-            "mstyle",
-            "msub",
-            "msubsup",
-            "msup",
-            "mtable",
-            "mtd",
-            "mtext",
-            "mtr",
-            "munder",
-            "munderover",
-            "none",
-            "semantics",
-        ]
+    void_elements = frozenset(
+        """
+        area base basefont br col command embed frame hr img input isindex keygen link meta param
+        source track wbr
+        """.split()
     )
+    optional_end = frozenset("colgroup dd dt li p rp rt tbody td tfoot th thead tr".split())
 
-    mathml_attributes = set(
-        [
-            "accent",
-            "accentunder",
-            "actiontype",
-            "align",
-            "alignmentscope",
-            "altimg",
-            "altimg-height",
-            "altimg-valign",
-            "altimg-width",
-            "alttext",
-            "bevelled",
-            "charalign",
-            "close",
-            "columnalign",
-            "columnlines",
-            "columnspacing",
-            "columnspan",
-            "columnwidth",
-            "crossout",
-            "decimalpoint",
-            "denomalign",
-            "depth",
-            "dir",
-            "display",
-            "displaystyle",
-            "edge",
-            "encoding",
-            "equalcolumns",
-            "equalrows",
-            "fence",
-            "fontstyle",
-            "fontweight",
-            "form",
-            "frame",
-            "framespacing",
-            "groupalign",
-            "height",
-            "href",
-            "id",
-            "indentalign",
-            "indentalignfirst",
-            "indentalignlast",
-            "indentshift",
-            "indentshiftfirst",
-            "indentshiftlast",
-            "indenttarget",
-            "infixlinebreakstyle",
-            "largeop",
-            "length",
-            "linebreak",
-            "linebreakmultchar",
-            "linebreakstyle",
-            "lineleading",
-            "linethickness",
-            "location",
-            "longdivstyle",
-            "lquote",
-            "lspace",
-            "mathbackground",
-            "mathcolor",
-            "mathsize",
-            "mathvariant",
-            "maxsize",
-            "minlabelspacing",
-            "minsize",
-            "movablelimits",
-            "notation",
-            "numalign",
-            "open",
-            "other",
-            "overflow",
-            "position",
-            "rowalign",
-            "rowlines",
-            "rowspacing",
-            "rowspan",
-            "rquote",
-            "rspace",
-            "scriptlevel",
-            "scriptminsize",
-            "scriptsizemultiplier",
-            "selection",
-            "separator",
-            "separators",
-            "shift",
-            "side",
-            "src",
-            "stackalign",
-            "stretchy",
-            "subscriptshift",
-            "superscriptshift",
-            "symmetric",
-            "voffset",
-            "width",
-            "xlink:href",
-            "xlink:show",
-            "xlink:type",
-            "xmlns",
-            "xmlns:xlink",
-        ]
-    )
+    def __init__(self, baseuri, sanitize):
+        HTMLParser.__init__(self, convert_charrefs=True)
+        self.baseuri = baseuri
+        self.sanitize = sanitize
+        self.pieces = []
+        self.open_elements = []
+        self.dropping = None
+        self.dropping_depth = 0
 
-    # svgtiny - foreignObject + linearGradient + radialGradient + stop
-    svg_elements = set(
-        [
-            "a",
-            "animate",
-            "animateColor",
-            "animateMotion",
-            "animateTransform",
-            "circle",
-            "defs",
-            "desc",
-            "ellipse",
-            "foreignObject",
-            "font-face",
-            "font-face-name",
-            "font-face-src",
-            "g",
-            "glyph",
-            "hkern",
-            "linearGradient",
-            "line",
-            "marker",
-            "metadata",
-            "missing-glyph",
-            "mpath",
-            "path",
-            "polygon",
-            "polyline",
-            "radialGradient",
-            "rect",
-            "set",
-            "stop",
-            "svg",
-            "switch",
-            "text",
-            "title",
-            "tspan",
-            "use",
-        ]
-    )
+    def clean_uri(self, value):
+        # browsers ignore these characters when they look for the scheme
+        value = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", value).strip().replace(" ", "%20")
+        if self.baseuri:
+            return _makeSafeAbsoluteURI(self.baseuri, value)
+        return _makeSafeAbsoluteURI(value)
 
-    # svgtiny + class + opacity + offset + xmlns + xmlns:xlink
-    svg_attributes = set(
-        [
-            "accent-height",
-            "accumulate",
-            "additive",
-            "alphabetic",
-            "arabic-form",
-            "ascent",
-            "attributeName",
-            "attributeType",
-            "baseProfile",
-            "bbox",
-            "begin",
-            "by",
-            "calcMode",
-            "cap-height",
-            "class",
-            "color",
-            "color-rendering",
-            "content",
-            "cx",
-            "cy",
-            "d",
-            "dx",
-            "dy",
-            "descent",
-            "display",
-            "dur",
-            "end",
-            "fill",
-            "fill-opacity",
-            "fill-rule",
-            "font-family",
-            "font-size",
-            "font-stretch",
-            "font-style",
-            "font-variant",
-            "font-weight",
-            "from",
-            "fx",
-            "fy",
-            "g1",
-            "g2",
-            "glyph-name",
-            "gradientUnits",
-            "hanging",
-            "height",
-            "horiz-adv-x",
-            "horiz-origin-x",
-            "id",
-            "ideographic",
-            "k",
-            "keyPoints",
-            "keySplines",
-            "keyTimes",
-            "lang",
-            "mathematical",
-            "marker-end",
-            "marker-mid",
-            "marker-start",
-            "markerHeight",
-            "markerUnits",
-            "markerWidth",
-            "max",
-            "min",
-            "name",
-            "offset",
-            "opacity",
-            "orient",
-            "origin",
-            "overline-position",
-            "overline-thickness",
-            "panose-1",
-            "path",
-            "pathLength",
-            "points",
-            "preserveAspectRatio",
-            "r",
-            "refX",
-            "refY",
-            "repeatCount",
-            "repeatDur",
-            "requiredExtensions",
-            "requiredFeatures",
-            "restart",
-            "rotate",
-            "rx",
-            "ry",
-            "slope",
-            "stemh",
-            "stemv",
-            "stop-color",
-            "stop-opacity",
-            "strikethrough-position",
-            "strikethrough-thickness",
-            "stroke",
-            "stroke-dasharray",
-            "stroke-dashoffset",
-            "stroke-linecap",
-            "stroke-linejoin",
-            "stroke-miterlimit",
-            "stroke-opacity",
-            "stroke-width",
-            "systemLanguage",
-            "target",
-            "text-anchor",
-            "to",
-            "transform",
-            "type",
-            "u1",
-            "u2",
-            "underline-position",
-            "underline-thickness",
-            "unicode",
-            "unicode-range",
-            "units-per-em",
-            "values",
-            "version",
-            "viewBox",
-            "visibility",
-            "width",
-            "widths",
-            "x",
-            "x-height",
-            "x1",
-            "x2",
-            "xlink:actuate",
-            "xlink:arcrole",
-            "xlink:href",
-            "xlink:role",
-            "xlink:show",
-            "xlink:title",
-            "xlink:type",
-            "xml:base",
-            "xml:lang",
-            "xml:space",
-            "xmlns",
-            "xmlns:xlink",
-            "y",
-            "y1",
-            "y2",
-            "zoomAndPan",
-        ]
-    )
-
-    svg_attr_map = None
-    svg_elem_map = None
-
-    acceptable_svg_properties = set(
-        [
-            "fill",
-            "fill-opacity",
-            "fill-rule",
-            "stroke",
-            "stroke-width",
-            "stroke-linecap",
-            "stroke-linejoin",
-            "stroke-opacity",
-        ]
-    )
-
-    def reset(self):
-        _BaseHTMLProcessor.reset(self)
-        self.unacceptablestack = 0
-        self.mathmlOK = 0
-        self.svgOK = 0
-
-    def unknown_starttag(self, tag, attrs):
-        acceptable_attributes = self.acceptable_attributes
-        keymap = {}
-        if not tag in self.acceptable_elements or self.svgOK:
-            if tag in self.unacceptable_elements_with_end_tag:
-                self.unacceptablestack += 1
-
-            # add implicit namespaces to html5 inline svg/mathml
-            if self._type.endswith("html"):
-                if not dict(attrs).get("xmlns"):
-                    if tag == "svg":
-                        attrs.append(("xmlns", "http://www.w3.org/2000/svg"))
-                    if tag == "math":
-                        attrs.append(("xmlns", "http://www.w3.org/1998/Math/MathML"))
-
-            # not otherwise acceptable, perhaps it is MathML or SVG?
-            if (
-                tag == "math"
-                and ("xmlns", "http://www.w3.org/1998/Math/MathML") in attrs
-            ):
-                self.mathmlOK += 1
-            if tag == "svg" and ("xmlns", "http://www.w3.org/2000/svg") in attrs:
-                self.svgOK += 1
-
-            # chose acceptable attributes based on tag class, else bail
-            if self.mathmlOK and tag in self.mathml_elements:
-                acceptable_attributes = self.mathml_attributes
-            elif self.svgOK and tag in self.svg_elements:
-                # for most vocabularies, lowercasing is a good idea.  Many
-                # svg elements, however, are camel case
-                if not self.svg_attr_map:
-                    lower = [attr.lower() for attr in self.svg_attributes]
-                    mix = [a for a in self.svg_attributes if a not in lower]
-                    self.svg_attributes = lower
-                    self.svg_attr_map = dict([(a.lower(), a) for a in mix])
-
-                    lower = [attr.lower() for attr in self.svg_elements]
-                    mix = [a for a in self.svg_elements if a not in lower]
-                    self.svg_elements = lower
-                    self.svg_elem_map = dict([(a.lower(), a) for a in mix])
-                acceptable_attributes = self.svg_attributes
-                tag = self.svg_elem_map.get(tag, tag)
-                keymap = self.svg_attr_map
-            elif not tag in self.acceptable_elements:
-                return
-
-        # declare xlink namespace, if needed
-        if self.mathmlOK or self.svgOK:
-            if filter(lambda nv: nv[0].startswith("xlink:"), attrs):
-                if not ("xmlns:xlink", "http://www.w3.org/1999/xlink") in attrs:
-                    attrs.append(("xmlns:xlink", "http://www.w3.org/1999/xlink"))
-
-        clean_attrs = []
-        for key, value in self.normalize_attrs(attrs):
-            if key in acceptable_attributes:
-                key = keymap.get(key, key)
-                # make sure the uri uses an acceptable uri scheme
-                if key == "href":
-                    value = _makeSafeAbsoluteURI(value)
-                clean_attrs.append((key, value))
-            elif key == "style":
-                clean_value = self.sanitize_style(value)
-                if clean_value:
-                    clean_attrs.append((key, clean_value))
-        _BaseHTMLProcessor.unknown_starttag(self, tag, clean_attrs)
-
-    def unknown_endtag(self, tag):
-        if not tag in self.acceptable_elements:
-            if tag in self.unacceptable_elements_with_end_tag:
-                self.unacceptablestack -= 1
-            if self.mathmlOK and tag in self.mathml_elements:
-                if tag == "math" and self.mathmlOK:
-                    self.mathmlOK -= 1
-            elif self.svgOK and tag in self.svg_elements:
-                tag = self.svg_elem_map.get(tag, tag)
-                if tag == "svg" and self.svgOK:
-                    self.svgOK -= 1
-            else:
-                return
-        _BaseHTMLProcessor.unknown_endtag(self, tag)
-
-    def handle_pi(self, text):
-        pass
-
-    def handle_decl(self, text):
-        pass
-
-    def handle_data(self, text):
-        if not self.unacceptablestack:
-            _BaseHTMLProcessor.handle_data(self, text)
-
-    def sanitize_style(self, style):
-        # disallow urls
-        style = re.compile(r"url\s*\(\s*[^\s)]+?\s*\)\s*").sub(" ", style)
-
-        # gauntlet
-        if not re.match(
-            r"""^([:,;#%.\sa-zA-Z0-9!]|\w-\w|'[\s\w]+'|"[\s\w]+"|\([\d,\s]+\))*$""",
-            style,
-        ):
-            return ""
-        # This replaced a regexp that used re.match and was prone to pathological back-tracking.
-        if re.sub(r"\s*[-\w]+\s*:\s*[^:;]*;?", "", style).strip():
-            return ""
-
-        clean = []
-        for prop, value in re.findall(r"([-\w]+)\s*:\s*([^:;]*)", style):
-            if not value:
+    def handle_starttag(self, tag, attrs):
+        if self.dropping:
+            self.dropping_depth += tag == self.dropping
+            return
+        if self.sanitize and tag not in self.allowed_elements:
+            if tag in self.dropped_with_content:
+                self.dropping, self.dropping_depth = tag, 1
+            return
+        strattrs = ""
+        seen = set()
+        for key, value in attrs:
+            # browsers use the first of two attributes with the same name
+            if key in seen or (self.sanitize and key not in self.allowed_attributes):
                 continue
-            if prop.lower() in self.acceptable_css_properties:
-                clean.append(prop + ": " + value + ";")
-            elif prop.split("-")[0].lower() in [
-                "background",
-                "border",
-                "margin",
-                "padding",
-            ]:
-                for keyword in value.split():
-                    if (
-                        not keyword in self.acceptable_css_keywords
-                        and not self.valid_css_values.match(keyword)
-                    ):
-                        break
-                else:
-                    clean.append(prop + ": " + value + ";")
-            elif self.svgOK and prop.lower() in self.acceptable_svg_properties:
-                clean.append(prop + ": " + value + ";")
+            seen.add(key)
+            value = key if value is None else value
+            if key in self.uri_attributes and not (key == "usemap" or value.startswith("#")):
+                value = self.clean_uri(value)
+                if not value:
+                    continue
+            strattrs += ' %s="%s"' % (key, escape(value))
+        if tag in self.void_elements:
+            self.pieces.append("<%s%s />" % (tag, strattrs))
+        else:
+            self.pieces.append("<%s%s>" % (tag, strattrs))
+            self.open_elements.append(tag)
 
-        return " ".join(clean)
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in self.void_elements:
+            self.handle_endtag(tag)
 
-    def parse_comment(self, i, report=1):
-        ret = _BaseHTMLProcessor.parse_comment(self, i, report)
-        if ret >= 0:
-            return ret
-        # if ret == -1, this may be a malicious attempt to circumvent
-        # sanitization, or a page-destroying unclosed comment
-        match = re.compile(r"--[^>]*>").search(self.rawdata, i + 4)
-        if match:
-            return match.end()
-        # unclosed comment; deliberately fail to handle_data()
-        return len(self.rawdata)
+    def handle_endtag(self, tag):
+        if self.dropping:
+            self.dropping_depth -= tag == self.dropping
+            if not self.dropping_depth:
+                self.dropping = None
+        elif tag in self.open_elements:
+            # the last one opened
+            del self.open_elements[-1 - self.open_elements[::-1].index(tag)]
+            self.pieces.append("</%s>" % tag)
+
+    def handle_data(self, data):
+        if self.dropping:
+            return
+        raw = not self.sanitize and self.open_elements[-1:] in (["script"], ["style"])
+        self.pieces.append(data if raw else escape(data, quote=False))
+
+    def handle_comment(self, data):
+        if not self.sanitize:
+            self.pieces.append("<!--%s-->" % data)
+
+    def output(self):
+        # an element left open would take in the rest of the page
+        ends = ["</%s>" % tag for tag in reversed(self.open_elements) if tag not in self.optional_end]
+        return "".join(self.pieces + ends).strip().replace("\r\n", "\n")
 
 
-def _sanitizeHTML(htmlSource, encoding, _type):
-    if not _SGML_AVAILABLE:
-        return htmlSource
-    p = _HTMLSanitizer(encoding, _type)
-    htmlSource = htmlSource.replace("<![CDATA[", "&lt;![CDATA[")
-    p.feed(htmlSource)
-    data = p.output()
-    data = data.strip().replace("\r\n", "\n")
-    return data
+def _clean_html(html, baseuri, sanitize):
+    cleaner = _HTMLCleaner(baseuri, sanitize)
+    cleaner.feed(html)
+    cleaner.close()
+    return cleaner.output()
 
 
 class _FeedURLHandler(
-    urllib2.HTTPDigestAuthHandler,
-    urllib2.HTTPRedirectHandler,
-    urllib2.HTTPDefaultErrorHandler,
+    urllib.request.HTTPDigestAuthHandler,
+    urllib.request.HTTPRedirectHandler,
+    urllib.request.HTTPDefaultErrorHandler,
 ):
     def http_error_default(self, req, fp, code, msg, headers):
         # The default implementation just raises HTTPError.
@@ -3522,14 +2245,17 @@ class _FeedURLHandler(
         return fp
 
     def http_error_301(self, req, fp, code, msg, hdrs):
-        result = urllib2.HTTPRedirectHandler.http_error_301(
+        result = urllib.request.HTTPRedirectHandler.http_error_301(
             self, req, fp, code, msg, hdrs
         )
+        if result is None:
+            # a redirect without a location
+            return self.http_error_default(req, fp, code, msg, hdrs)
         result.status = code
         result.newurl = result.geturl()
         return result
 
-    # The default implementations in urllib2.HTTPRedirectHandler
+    # The default implementations in urllib.request.HTTPRedirectHandler
     # are identical, so hardcoding a http_error_301 call above
     # won't affect anything
     http_error_300 = http_error_301
@@ -3547,17 +2273,18 @@ class _FeedURLHandler(
         # header the server sent back (for the realm) and retry
         # the request with the appropriate digest auth headers instead.
         # This evil genius hack has been brought to you by Aaron Swartz.
-        host = urlparse.urlparse(req.get_full_url())[1]
+        host = urllib.parse.urlparse(req.get_full_url())[1]
         if (
-            base64 is None
-            or "Authorization" not in req.headers
+            "Authorization" not in req.headers
             or "WWW-Authenticate" not in headers
         ):
             return self.http_error_default(req, fp, code, msg, headers)
-        auth = _base64decode(req.headers["Authorization"].split(" ")[1])
-        user, passw = auth.split(":")
+        auth = base64.b64decode(req.headers["Authorization"].split(" ")[1]).decode("utf-8")
+        user, passw = auth.split(":", 1)
         realm = re.findall('realm="([^"]*)"', headers["WWW-Authenticate"])[0]
         self.add_password(realm, host, user, passw)
+        # or some versions of Python send it again instead of the digest
+        req.remove_header("Authorization")
         retry = self.http_error_auth_reqed("www-authenticate", host, req, headers)
         self.reset_retry_count()
         return retry
@@ -3597,18 +2324,18 @@ def _open_resource(
     Referer[sic] request header.
 
     If handlers is supplied, it is a list of handlers used to build a
-    urllib2 opener.
+    urllib.request opener.
 
     if request_headers is supplied it is a dictionary of HTTP request headers
     that will override the values generated by FeedParser.
 
-    :return: A :class:`StringIO.StringIO` or :class:`io.BytesIO`.
+    :return: A binary stream.
     """
 
     if hasattr(url_file_stream_or_string, "read"):
         return url_file_stream_or_string
 
-    if isinstance(url_file_stream_or_string, str) and urlparse.urlparse(
+    if isinstance(url_file_stream_or_string, str) and urllib.parse.urlparse(
         url_file_stream_or_string
     )[0] in ("http", "https", "ftp", "file", "feed"):
         # Deal with the feed URI scheme
@@ -3620,21 +2347,19 @@ def _open_resource(
             agent = USER_AGENT
         # Test for inline user:password credentials for HTTP basic auth
         auth = None
-        if base64 and not url_file_stream_or_string.startswith("ftp:"):
-            urltype, rest = urllib.splittype(url_file_stream_or_string)
-            realhost, rest = urllib.splithost(rest)
-            if realhost:
-                user_passwd, realhost = urllib.splituser(realhost)
-                if user_passwd:
-                    url_file_stream_or_string = "%s://%s%s" % (urltype, realhost, rest)
-                    auth = base64.standard_b64encode(user_passwd).strip()
+        if not url_file_stream_or_string.startswith("ftp:"):
+            parts = urllib.parse.urlsplit(url_file_stream_or_string)
+            user_passwd, at, realhost = parts.netloc.rpartition("@")
+            if at:
+                url_file_stream_or_string = urllib.parse.urlunsplit(parts._replace(netloc=realhost))
+                user_passwd = urllib.parse.unquote(user_passwd)
+                auth = base64.b64encode(user_passwd.encode("utf-8")).decode("ascii")
 
         # iri support
-        if isinstance(url_file_stream_or_string, unicode):
-            url_file_stream_or_string = _convert_to_idn(url_file_stream_or_string)
+        url_file_stream_or_string = _convert_to_idn(url_file_stream_or_string)
 
-        # try to open with urllib2 (to use optional headers)
-        request = _build_urllib2_request(
+        # try to open with urllib.request (to use optional headers)
+        request = _build_request(
             url_file_stream_or_string,
             agent,
             etag,
@@ -3643,7 +2368,7 @@ def _open_resource(
             auth,
             request_headers,
         )
-        opener = urllib2.build_opener(*tuple(handlers + [_FeedURLHandler()]))
+        opener = urllib.request.build_opener(*tuple(handlers + [_FeedURLHandler()]))
         opener.addheaders = []  # RMK - must clear so we only send our custom User-Agent
         try:
             return opener.open(request)
@@ -3653,18 +2378,25 @@ def _open_resource(
     # try to open with native open function (if url_file_stream_or_string is a filename)
     try:
         return open(url_file_stream_or_string, "rb")
-    except (IOError, UnicodeEncodeError, TypeError):
-        # if url_file_stream_or_string is a unicode object that
+    except (OSError, ValueError, TypeError):
+        # if url_file_stream_or_string is a string that
         # cannot be converted to the encoding returned by
         # sys.getfilesystemencoding(), a UnicodeEncodeError
         # will be thrown
-        # If url_file_stream_or_string is a string that contains NULL
-        # (such as an XML document encoded in UTF-32), TypeError will
-        # be thrown.
+        # If it contains NULL (such as an XML document encoded in UTF-32),
+        # ValueError will be thrown.
         pass
 
     # treat url_file_stream_or_string as string
-    return io.StringIO(url_file_stream_or_string)
+    if isinstance(url_file_stream_or_string, str):
+        # it is decoded already, whatever encoding it declares
+        text = re.sub(
+            r"""^(\s*<\?xml[^>]*?)\s+encoding\s*=\s*("[^"]*"|'[^']*')""",
+            r"\1",
+            url_file_stream_or_string.lstrip("\ufeff"),
+        )
+        return io.BytesIO(text.encode("utf-8", "replace"))
+    return io.BytesIO(url_file_stream_or_string)
 
 
 def _convert_to_idn(url):
@@ -3672,7 +2404,7 @@ def _convert_to_idn(url):
     # this function should only be called with a unicode string
     # strategy: if the host cannot be encoded in ascii, then
     # it'll be necessary to encode it in idn form
-    parts = list(urlparse.urlsplit(url))
+    parts = list(urllib.parse.urlsplit(url))
     try:
         parts[1].encode("ascii")
     except UnicodeEncodeError:
@@ -3687,17 +2419,17 @@ def _convert_to_idn(url):
         parts[1] = ".".join(newhost)
         if port:
             parts[1] += ":" + port
-        return urlparse.urlunsplit(parts)
+        return urllib.parse.urlunsplit(parts)
     else:
         return url
 
 
-def _build_urllib2_request(url, agent, etag, modified, referrer, auth, request_headers):
-    request = urllib2.Request(url)
+def _build_request(url, agent, etag, modified, referrer, auth, request_headers):
+    request = urllib.request.Request(url)
     request.add_header("User-Agent", agent)
     if etag:
         request.add_header("If-None-Match", etag)
-    if isinstance(modified, basestring):
+    if isinstance(modified, str):
         modified = _parse_date(modified)
     elif isinstance(modified, datetime.datetime):
         modified = modified.utctimetuple()
@@ -4397,9 +3129,9 @@ def _parse_date_perforce(aDateString):
         second,
         tz,
     )
-    tm = rfc822.parsedate_tz(dateString)
+    tm = utils.parsedate_tz(dateString)
     if tm:
-        return time.gmtime(rfc822.mktime_tz(tm))
+        return time.gmtime(utils.mktime_tz(tm))
 
 
 registerDateHandler(_parse_date_perforce)
@@ -4424,13 +3156,13 @@ def _parse_date(dateString):
 
 # Each marker represents some of the characters of the opening XML
 # processing instruction ('<?xm') in the specified encoding.
-EBCDIC_MARKER = _l2bytes([0x4C, 0x6F, 0xA7, 0x94])
-UTF16BE_MARKER = _l2bytes([0x00, 0x3C, 0x00, 0x3F])
-UTF16LE_MARKER = _l2bytes([0x3C, 0x00, 0x3F, 0x00])
-UTF32BE_MARKER = _l2bytes([0x00, 0x00, 0x00, 0x3C])
-UTF32LE_MARKER = _l2bytes([0x3C, 0x00, 0x00, 0x00])
+EBCDIC_MARKER = bytes([0x4C, 0x6F, 0xA7, 0x94])
+UTF16BE_MARKER = bytes([0x00, 0x3C, 0x00, 0x3F])
+UTF16LE_MARKER = bytes([0x3C, 0x00, 0x3F, 0x00])
+UTF32BE_MARKER = bytes([0x00, 0x00, 0x00, 0x3C])
+UTF32LE_MARKER = bytes([0x3C, 0x00, 0x00, 0x00])
 
-ZERO_BYTES = _l2bytes([0x00, 0x00])
+ZERO_BYTES = bytes([0x00, 0x00])
 
 # Match the opening XML declaration.
 # Example: <?xml version="1.0" encoding="utf-8"?>
@@ -4438,7 +3170,7 @@ RE_XML_DECLARATION = re.compile(r"^<\?xml[^>]*?>")
 
 # Capture the value of the XML processing instruction's encoding attribute.
 # Example: <?xml version="1.0" encoding="utf-8"?>
-RE_XML_PI_ENCODING = re.compile(_s2bytes(r"^<\?.*encoding=['\"](.*?)['\"].*\?>"))
+RE_XML_PI_ENCODING = re.compile(br"^<\?.*encoding=['\"](.*?)['\"].*\?>")
 
 
 def convert_to_utf8(http_headers, data):
@@ -4568,10 +3300,10 @@ def convert_to_utf8(http_headers, data):
     # XML declaration encoding, and HTTP encoding, following the
     # heuristic defined in RFC 3023.
     http_content_type = http_headers.get("content-type") or ""
-    http_content_type, params = cgi.parse_header(http_content_type)
-    http_encoding = params.get("charset", "").replace("'", "")
-    if not isinstance(http_encoding, unicode):
-        http_encoding = http_encoding.decode("utf-8", "ignore")
+    content_type = message.Message()
+    content_type["content-type"] = http_content_type
+    http_content_type = http_content_type.partition(";")[0].strip().lower()
+    http_encoding = content_type.get_content_charset("").replace("'", "")
 
     acceptable_content_type = 0
     application_content_types = (
@@ -4628,8 +3360,6 @@ def convert_to_utf8(http_headers, data):
             chardet_encoding = chardet.detect(data)["encoding"]
             if not chardet_encoding:
                 chardet_encoding = ""
-            if not isinstance(chardet_encoding, unicode):
-                chardet_encoding = unicode(chardet_encoding, "ascii", "ignore")
             return chardet_encoding
 
     # try: HTTP encoding, declared XML encoding, encoding sniffed from BOM
@@ -4683,11 +3413,11 @@ def convert_to_utf8(http_headers, data):
 
 # Match XML entity declarations.
 # Example: <!ENTITY copyright "(C)">
-RE_ENTITY_PATTERN = re.compile(_s2bytes(r"^\s*<!ENTITY([^>]*?)>"), re.MULTILINE)
+RE_ENTITY_PATTERN = re.compile(br"^\s*<!ENTITY([^>]*?)>", re.MULTILINE)
 
 # Match XML DOCTYPE declarations.
 # Example: <!DOCTYPE feed [ ]>
-RE_DOCTYPE_PATTERN = re.compile(_s2bytes(r"^\s*<!DOCTYPE([^>]*?)>"), re.MULTILINE)
+RE_DOCTYPE_PATTERN = re.compile(br"^\s*<!DOCTYPE([^>]*?)>", re.MULTILINE)
 
 # Match safe entity declarations.
 # This will allow hexadecimal character references through,
@@ -4695,7 +3425,7 @@ RE_DOCTYPE_PATTERN = re.compile(_s2bytes(r"^\s*<!DOCTYPE([^>]*?)>"), re.MULTILIN
 # Example: cubed "&#179;"
 # Example: copyright "(C)"
 # Forbidden: explode1 "&explode2;&explode2;"
-RE_SAFE_ENTITY_PATTERN = re.compile(_s2bytes(r'\s+(\w+)\s+"(&#\w+;|[^&"]*)"'))
+RE_SAFE_ENTITY_PATTERN = re.compile(br'\s+(\w+)\s+"(&#\w+;|[^&"]*)"')
 
 
 def replace_doctype(data):
@@ -4707,41 +3437,59 @@ def replace_doctype(data):
 
     # Divide the document into two groups by finding the location
     # of the first element that doesn't begin with '<?' or '<!'.
-    start = re.search(_s2bytes(r"<\w"), data)
+    start = re.search(br"<\w", data)
     start = start and start.start() or -1
     head, data = data[: start + 1], data[start + 1 :]
 
     # Save and then remove all of the ENTITY declarations.
     entity_results = RE_ENTITY_PATTERN.findall(head)
-    head = RE_ENTITY_PATTERN.sub(_s2bytes(""), head)
+    head = RE_ENTITY_PATTERN.sub(b"", head)
 
     # Find the DOCTYPE declaration and check the feed type.
     doctype_results = RE_DOCTYPE_PATTERN.findall(head)
-    doctype = doctype_results and doctype_results[0] or _s2bytes("")
-    if _s2bytes("netscape") in doctype.lower():
+    doctype = doctype_results and doctype_results[0] or b""
+    if b"netscape" in doctype.lower():
         version = "rss091n"
     else:
         version = None
 
     # Re-insert the safe ENTITY declarations if a DOCTYPE was found.
-    replacement = _s2bytes("")
+    replacement = b""
     if len(doctype_results) == 1 and entity_results:
         match_safe_entities = lambda e: RE_SAFE_ENTITY_PATTERN.match(e)
-        safe_entities = filter(match_safe_entities, entity_results)
+        safe_entities = list(filter(match_safe_entities, entity_results))
         if safe_entities:
             replacement = (
-                _s2bytes("<!DOCTYPE feed [\n<!ENTITY")
-                + _s2bytes(">\n<!ENTITY ").join(safe_entities)
-                + _s2bytes(">\n]>")
+                b"<!DOCTYPE feed [\n<!ENTITY"
+                + b">\n<!ENTITY ".join(safe_entities)
+                + b">\n]>"
             )
-    data = RE_DOCTYPE_PATTERN.sub(replacement, head) + data
+    data = RE_DOCTYPE_PATTERN.sub(lambda m: replacement, head) + data
 
-    # Precompute the safe entities for the loose parser.
-    safe_entities = dict(
-        (k.decode("utf-8"), v.decode("utf-8"))
-        for k, v in RE_SAFE_ENTITY_PATTERN.findall(replacement)
-    )
-    return version, data, safe_entities
+    return version, data
+
+
+# What a feed that is not well formed often has: an "&" alone, or an HTML entity
+RE_BAD_REFERENCE = re.compile(
+    rb"<!\[CDATA\[.*?\]\]>|<!--.*?-->|<!DOCTYPE[^>\[]*(?:\[.*?\])?>|&(?!#\d+;|#x[0-9a-fA-F]+;)(?:(\w+);)?",
+    re.DOTALL,
+)
+
+
+def _repair_references(data):
+    """Makes the references of an XML document (as UTF-8 bytes) ones that any XML parser knows"""
+
+    def replace(match):
+        if not match.group().startswith(b"&"):
+            return match.group()
+        name = (match.group(1) or b"").decode("utf-8", "replace")
+        if name in ("amp", "lt", "gt", "quot", "apos"):
+            return match.group()
+        if name in name2codepoint:
+            return b"&#%d;" % name2codepoint[name]
+        return b"&amp;" + match.group()[1:]
+
+    return RE_BAD_REFERENCE.sub(replace, data)
 
 
 # GeoRSS geometry parsers. Each return a dict with 'type' and 'coordinates'
@@ -4761,13 +3509,10 @@ def _parse_poslist(value, geom_type, swap=True, dims=2):
 def _gen_georss_coords(value, swap=True, dims=2):
     # A generator of (lon, lat) pairs from a string of encoded GeoRSS
     # coordinates. Converts to floats and swaps order.
-    latlons = itertools.imap(float, value.strip().replace(",", " ").split())
-    nxt = latlons.next
-    while True:
-        t = [nxt(), nxt()][:: swap and -1 or 1]
-        if dims == 3:
-            t.append(nxt())
-        yield tuple(t)
+    latlons = [float(x) for x in value.strip().replace(",", " ").split()]
+    for i in range(0, len(latlons) - dims + 1, dims):
+        lat, lon = latlons[i : i + 2]
+        yield ((lon, lat) if swap else (lat, lon)) + tuple(latlons[i + 2 : i + dims])
 
 
 def _parse_georss_point(value, swap=True, dims=2):
@@ -4818,6 +3563,27 @@ def _parse_georss_box(value, swap=True, dims=2):
 
 
 # end geospatial parsers
+
+
+def _parse_xml(data, baseuri, baselang):
+    """Returns the parser, holding all that was read, and the error that stopped it or None"""
+    feedparser = _StrictFeedParser(baseuri, baselang, "utf-8")
+    saxparser = xml.sax.make_parser(PREFERRED_XML_PARSERS)
+    saxparser.setFeature(xml.sax.handler.feature_namespaces, 1)
+    try:
+        # disable downloading external doctype references, if possible
+        saxparser.setFeature(xml.sax.handler.feature_external_ges, 0)
+    except xml.sax.SAXNotSupportedException:
+        pass
+    saxparser.setContentHandler(feedparser)
+    saxparser.setErrorHandler(feedparser)
+    source = xml.sax.xmlreader.InputSource()
+    source.setByteStream(io.BytesIO(data))
+    try:
+        saxparser.parse(source)
+    except (xml.sax.SAXException, UndeclaredNamespace) as e:
+        return feedparser, feedparser.exc or e
+    return feedparser, None
 
 
 def parse(
@@ -4886,13 +3652,13 @@ def parse(
     if f and data and http_headers:
         if gzip and "gzip" in http_headers.get("content-encoding", ""):
             try:
-                data = gzip.GzipFile(fileobj=io.StringIO(data)).read()
-            except (IOError, struct.error) as e:
-                # IOError can occur if the gzip header is bad.
+                data = gzip.GzipFile(fileobj=io.BytesIO(data)).read()
+            except (OSError, EOFError, zlib.error, struct.error) as e:
+                # OSError can occur if the gzip header is bad.
                 # struct.error can occur if the data is damaged.
                 result["bozo"] = 1
                 result["bozo_exception"] = e
-                if isinstance(e, struct.error):
+                if not isinstance(e, OSError):
                     # A gzip header was found but the data is corrupt.
                     # Ideally, we should re-request the feed without the
                     # 'Accept-encoding: gzip' header, but we don't.
@@ -4912,8 +3678,6 @@ def parse(
     if http_headers:
         if "etag" in http_headers:
             etag = http_headers.get("etag", "")
-            if not isinstance(etag, unicode):
-                etag = etag.decode("utf-8", "ignore")
             if etag:
                 result["etag"] = etag
         if "last-modified" in http_headers:
@@ -4922,12 +3686,9 @@ def parse(
                 result["modified"] = modified
                 result["modified_parsed"] = _parse_date(modified)
     if hasattr(f, "url"):
-        if not isinstance(f.url, unicode):
-            result["href"] = f.url.decode("utf-8", "ignore")
-        else:
-            result["href"] = f.url
+        result["href"] = f.url
         result["status"] = 200
-    if hasattr(f, "status"):
+    if getattr(f, "status", None):
         result["status"] = f.status
     if hasattr(f, "close"):
         f.close()
@@ -4950,7 +3711,7 @@ def parse(
         result["bozo"] = 1
         result["bozo_exception"] = error
 
-    result["version"], data, entities = replace_doctype(data)
+    result["version"], data = replace_doctype(data)
 
     # Ensure that baseuri is an absolute URI using an acceptable URI scheme.
     contentloc = http_headers.get("content-location", "")
@@ -4962,34 +3723,16 @@ def parse(
     )
 
     baselang = http_headers.get("content-language", None)
-    if not isinstance(baselang, unicode) and baselang is not None:
-        baselang = baselang.decode("utf-8", "ignore")
 
-    if not _XML_AVAILABLE:
-        use_strict_parser = 0
-    if use_strict_parser:
-        # initialize the SAX parser
-        feedparser = _StrictFeedParser(baseuri, baselang, "utf-8")
-        saxparser = xml.sax.make_parser(PREFERRED_XML_PARSERS)
-        saxparser.setFeature(xml.sax.handler.feature_namespaces, 1)
-        try:
-            # disable downloading external doctype references, if possible
-            saxparser.setFeature(xml.sax.handler.feature_external_ges, 0)
-        except xml.sax.SAXNotSupportedException:
-            pass
-        saxparser.setContentHandler(feedparser)
-        saxparser.setErrorHandler(feedparser)
-        source = xml.sax.xmlreader.InputSource()
-        source.setByteStream(io.BytesIO(data.encode("utf8")))
-        try:
-            saxparser.parse(source)
-        except xml.sax.SAXException as e:
-            result["bozo"] = 1
-            result["bozo_exception"] = feedparser.exc or e
-            use_strict_parser = 0
-    if not use_strict_parser and _SGML_AVAILABLE:
-        feedparser = _LooseFeedParser(baseuri, baselang, "utf-8", entities)
-        feedparser.feed(data.decode("utf-8", "replace"))
+    if not use_strict_parser:
+        return result
+    feedparser, error = _parse_xml(data, baseuri, baselang)
+    if error is not None:
+        result["bozo"] = 1
+        result["bozo_exception"] = error
+        repaired = _repair_references(data)
+        if repaired != data:
+            feedparser = _parse_xml(repaired, baseuri, baselang)[0]
     result["feed"] = feedparser.feeddata
     result["entries"] = feedparser.entries
     result["version"] = result["version"] or feedparser.version

@@ -9,6 +9,7 @@ from .test_contribs import *
 from .test_cron import *
 from .test_csp_handlers import *
 from .test_dal import *
+from .test_feedparser import *
 from .test_fileutils import *
 from .test_form import *
 from .test_globals import *
