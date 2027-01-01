@@ -597,10 +597,9 @@ class TestAuthConfirmRegistration(unittest.TestCase):
         self.request._vars = Storage(key=key)
         self.request._post_vars = Storage()
         try:
-            self.auth.confirm_registration()
+            formkey = self.auth.confirm_registration().formkey
         except HTTP:
             return
-        formkey = self.session["_formkey[no_table/create]"][-1]
         self.request._post_vars = Storage(
             first_name="a",
             last_name="b",
@@ -2433,8 +2432,7 @@ class TestCrud(unittest.TestCase):
     def _post_update(self, ondelete=None, **extra):
         formname = "t_crud/%s" % self.record_id
         # the first call renders the form and issues its formkey
-        self.crud.update(self.db.t_crud, self.record_id, ondelete=ondelete)
-        formkey = self.session["_formkey[%s]" % formname][-1]
+        formkey = self.crud.update(self.db.t_crud, self.record_id, ondelete=ondelete).formkey
         post = dict(
             _formname=formname,
             _formkey=formkey,
