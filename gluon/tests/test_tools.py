@@ -493,6 +493,40 @@ class TestAuthJWT(unittest.TestCase):
 
         optional_auth()
 
+    def _set_time_zone(self, zone):
+        self.addCleanup(time.tzset)
+        patcher = mock.patch.dict(os.environ, TZ=zone)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        time.tzset()
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "the time zone cannot be changed")
+    def test_token_times_are_seconds_since_the_epoch(self):
+        self.request.vars.update(self.user_data)
+        for zone in ("UTC0", "EST5", "JST-9"):
+            with self.subTest(zone=zone):
+                self._set_time_zone(zone)
+                before = int(time.time())
+                token = json.loads(self.jwtauth.jwt_token_manager())["token"]
+                after = int(time.time())
+                claims = json.loads(self.jwtauth.jwt_b64d(token.split(".")[1]))
+                self.assertGreaterEqual(claims["iat"], before)
+                self.assertLessEqual(claims["iat"], after)
+                self.assertEqual(claims["exp"], claims["iat"] + self.jwtauth.expiration)
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "the time zone cannot be changed")
+    def test_expiration_of_a_token_from_another_server(self):
+        for zone in ("UTC0", "EST5", "JST-9"):
+            with self.subTest(zone=zone):
+                self._set_time_zone(zone)
+                now = int(time.time())
+                valid = self.jwtauth.generate_token({"exp": now + 60})
+                self.assertEqual(self.jwtauth.load_token(valid), {"exp": now + 60})
+                expired = self.jwtauth.generate_token({"exp": now - 60})
+                with self.assertRaises(HTTP) as err:
+                    self.jwtauth.load_token(expired)
+                self.assertEqual(err.exception.body, "Token is expired")
+
     def test_allows_jwt_rejects_oversized_token_required(self):
         self.request.env.http_authorization = "Bearer " + (
             "x" * self.jwtauth.max_header_length
