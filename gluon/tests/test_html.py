@@ -1415,6 +1415,10 @@ class TestFormKeys(unittest.TestCase):
     EXPIRED = "Form expired. Try again."
 
     def setUp(self):
+        # a user takes longer between saves than a step of a Windows clock, which can be 15 ms
+        clock = mock.patch("gluon.html.time.time_ns", side_effect=itertools.count(time.time_ns(), 10**6))
+        clock.start()
+        self.addCleanup(clock.stop)
         self.session = Session()
         saved = {name: getattr(current, name) for name in ("response", "T") if hasattr(current, name)}
         self.addCleanup(self.restore_current, saved)
