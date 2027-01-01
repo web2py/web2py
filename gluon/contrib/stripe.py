@@ -235,7 +235,7 @@ jQuery(function(){
   </div>
 
   <div class="form-row form-group">
-    <div class="controls col-sm-offset-2 col-sm-10">
+    <div class="controls offset-sm-2 col-sm-10">
       <button type="submit" class="btn btn-primary">Submit Payment</button>
       <div class="payment-errors error hidden"></div>
     </div>

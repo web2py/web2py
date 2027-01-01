@@ -610,9 +610,18 @@ class AuthAPI(object):
         # log messages should not be translated
         if type(description).__name__ == "lazyT":
             description = description.m
+        description = str(description)
+        if not hasattr(vars, "keys") or "%(" in description:
+            try:
+                description = description % vars
+            except (KeyError, TypeError, ValueError):
+                pass  # free text that only looks like a format: log it as it is
+        else:
+            # no named placeholder: a percent sign is just text
+            description = description.replace("%%", "%")
         if not user_id or self.table_user()[user_id]:
             self.table_event().insert(
-                description=str(description % vars), origin=origin, user_id=user_id
+                description=description, origin=origin, user_id=user_id
             )
 
     def id_group(self, role):

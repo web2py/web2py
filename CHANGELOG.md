@@ -5,6 +5,12 @@
   styles, SVG and MathML are dropped.
 - deprecated gluon.contrib.gateways.fcgi and handlers/fcgihandler.py, which do
   not work on Python 3.9 or later. Use handlers/wsgihandler.py.
+- auth.log_event accepts free text with a percent sign.
+- Auth accepts host_names as a single string, as read from appconfig.ini.
+- appconfig.ini is read as UTF-8 whatever the locale is.
+- SQLFORM.grid: a search after sorting works inside LOAD.
+- bootstrap4_inline forms and the stripe form use the Bootstrap 4 offset classes.
+- fixed gluon.contrib.populate for list fields, and pyrtf for plain strings.
 - examples: global/vars documents the objects of web2py again.
 
 ## 3.1 - 3.3.X

@@ -477,7 +477,7 @@ class Renderer:
             elif clss == Table:
                 self.WriteTableElement(element)
 
-            elif ininstance(element, StringType):
+            elif isinstance(element, StringType):
                 self.WriteParagraphElement(Paragraph(element))
 
             elif clss in [RawCode, Image]:

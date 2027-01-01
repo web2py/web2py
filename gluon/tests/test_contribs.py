@@ -8,6 +8,9 @@ import hmac
 import os
 import re
 import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode
@@ -126,6 +129,56 @@ class TestContribs(unittest.TestCase):
         self.assertEqual(myappconfig.take("config3.key2"), 2)
 
         current.request = {}
+
+    def test_appconfig_ini(self):
+        from gluon.contrib.appconfig import AppConfigLoader
+
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        path = os.path.join(folder, "appconfig.ini")
+        with open(path, "w", encoding="utf8") as stream:
+            stream.write("[app]\nname = caf\u00e9 \u65e5\u672c\n")
+        # issues 2489 and 2310: the file is UTF-8 whatever the locale is
+        settings = AppConfigLoader(path).settings
+        self.assertEqual(settings.get("app.name"), "caf\u00e9 \u65e5\u672c")
+        # and it does not depend on the encoding of the system
+        code = (
+            "import sys; from gluon.contrib.appconfig import AppConfigLoader as A;"
+            "print(ascii(A(sys.argv[1]).settings.get('app.name')))"
+        )
+        env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
+        env["PYTHONPATH"] = os.pathsep.join(p or os.getcwd() for p in sys.path)
+        output = subprocess.check_output([sys.executable, "-c", code, path], env=env)
+        self.assertEqual(output.strip(), ascii("caf\u00e9 \u65e5\u672c").encode())
+
+    def test_populate_lists(self):
+        # issue 1872: the size of a random sample must be an integer
+        from gluon.contrib.populate import populate
+        from gluon.dal import DAL, Field
+        from gluon.validators import IS_IN_SET
+
+        db = DAL("sqlite:memory")
+        self.addCleanup(db.close)
+        db.define_table("owner", Field("name"))
+        db.define_table(
+            "thing",
+            Field("s", "list:string", requires=IS_IN_SET(list("abcd"), multiple=True)),
+            Field("i", "list:integer", requires=IS_IN_SET([1, 2, 3], multiple=True)),
+            Field("r", "list:reference owner"),
+        )
+        populate(db.owner, 5)
+        populate(db.thing, 20)
+        self.assertEqual(db(db.thing).count(), 20)
+
+    def test_pyrtf_plain_string(self):
+        # issue 2379
+        from gluon.contrib import pyrtf
+
+        document = pyrtf.Document()
+        section = pyrtf.Section()
+        document.Sections.append(section)
+        section.append("plain text")
+        self.assertIn("plain text", pyrtf.dumps(document))
 
     def test_pdf_image_map_allows_static_subpath(self):
         request = Storage(

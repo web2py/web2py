@@ -121,7 +121,12 @@ class AppConfigLoader:
 
     def read_config_ini(self):
         config = configparser.RawConfigParser()
-        config.read(self.file)
+        try:
+            config.read(self.file, encoding="utf8")
+        except UnicodeDecodeError:
+            # not UTF-8: a file saved in the encoding of the system
+            config = configparser.RawConfigParser()
+            config.read(self.file)
         settings = {}
         for section in config.sections():
             settings[section] = {}

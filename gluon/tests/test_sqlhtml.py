@@ -573,6 +573,34 @@ class TestSQLFORM(unittest.TestCase):
         self.assertEqual(name_order("~gitem.name"), "bravo,alpha")
         current.request.vars.order = ""
 
+    def test_grid_order_sent_twice(self):
+        # issue 2472: a search after sorting, inside LOAD, repeats the order
+        from gluon.globals import current
+
+        self.db.define_table("gitem2", Field("name"))
+        self.db.gitem2.insert(name="alpha")
+        self.db.gitem2.insert(name="bravo")
+        request = current.request
+        try:
+            for request_vars in (request.get_vars, request.vars):
+                request_vars.order = ["gitem2.name", "~gitem2.name"]
+            xml = SQLFORM.grid(self.db.gitem2).xml()
+        finally:
+            for request_vars in (request.get_vars, request.vars):
+                request_vars.pop("order", None)
+        self.assertLess(xml.find(">bravo<"), xml.find(">alpha<"))
+        self.assertIn('name="order" type="hidden" value="~gitem2.name"', xml)
+
+    def test_bootstrap4_inline_offset(self):
+        # issues 2308 and 1891: bootstrap 4 renamed the offset classes
+        def submit_row(formstyle):
+            return SQLFORM.factory(Field("a"), formstyle=formstyle).xml()
+
+        xml = submit_row("bootstrap4_inline")
+        self.assertIn("offset-sm-3", xml)
+        self.assertNotIn("col-sm-offset", xml)
+        self.assertIn("col-sm-offset-3", submit_row("bootstrap3_inline"))
+
     def test_grid_view_limited_to_own_tables(self):
         # The view/edit/delete/new action must only reference a table the grid
         # was built on. The table name is taken from the URL (request.args), and

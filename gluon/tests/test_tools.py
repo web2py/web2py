@@ -1285,6 +1285,21 @@ class TestAuth(unittest.TestCase):
     # TODO: def test_define_signature(self):
     # TODO: def test_define_table(self):
 
+    def test_log_event_percent_sign(self):
+        # issue 2211: a percent sign in free text is not a placeholder
+        cases = [
+            ("this %a and 100% done", None, "this %a and 100% done"),
+            ("50%", {"id": 7}, "50%"),
+            ("100%% done", None, "100% done"),
+            ("user %(id)s is 100%% done", {"id": 7}, "user 7 is 100% done"),
+            ("user %(id)s is 100% done", {"id": 7}, "user %(id)s is 100% done"),
+            ("user %s", (7,), "user 7"),
+        ]
+        for description, vars, expected in cases:
+            self.auth.log_event(description, vars, origin="percent")
+            row = self.db(self.db.auth_event.origin == "percent").select().last()
+            self.assertEqual(row.description, expected)
+
     def test_log_event(self):
         self.auth.login_user(
             self.db(self.db.auth_user.username == "bart").select().first()
@@ -2258,6 +2273,14 @@ class TestAuthHostHeaderPoisoning(unittest.TestCase):
         # against a regression.
         with self.assertRaises(HTTP) as cm:
             self._make_auth("attacker.example", host_names=["good.example"])
+        self.assertEqual(cm.exception.status, 403)
+
+    def test_host_names_given_as_a_string(self):
+        # issue 1981: one name in appconfig.ini arrives as a string
+        auth, self._db = self._make_auth("good.example", host_names="good.example")
+        self.assertIn("//good.example", str(auth.url("user", scheme=True)))
+        with self.assertRaises(HTTP) as cm:
+            self._make_auth("attacker.example", host_names="good.example")
         self.assertEqual(cm.exception.status, 403)
 
     def test_relative_url_unaffected_by_missing_host(self):

@@ -1884,6 +1884,8 @@ class Auth(AuthAPI):
         if the host is missing, then is it selects the first entry from host_names
         read more here: https://github.com/web2py/web2py/issues/1196
         """
+        if isinstance(host_names, str):
+            host_names = [host_names]
         if host:
             if host_names:
                 for item in host_names:

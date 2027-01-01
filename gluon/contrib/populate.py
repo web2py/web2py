@@ -253,7 +253,7 @@ def populate_generator(table, default=True, compute=False, contents=None, ell=No
                     record[fieldname] = [
                         item[0]
                         for item in random.sample(
-                            options, random.randint(0, len(options) - 1) / 2
+                            options, random.randint(0, len(options) - 1) // 2
                         )
                     ]
             elif field.type == "integer":
@@ -326,7 +326,7 @@ def populate_generator(table, default=True, compute=False, contents=None, ell=No
                     record[fieldname] = [
                         item
                         for item in random.sample(
-                            ids[tablename], random.randint(0, n - 1) / 2
+                            ids[tablename], random.randint(0, n - 1) // 2
                         )
                     ]
                 else:
@@ -337,7 +337,7 @@ def populate_generator(table, default=True, compute=False, contents=None, ell=No
                     record[fieldname] = [
                         item[0]
                         for item in random.sample(
-                            options, random.randint(0, len(options) - 1) / 2
+                            options, random.randint(0, len(options) - 1) // 2
                         )
                     ]
             elif field.type == "string":

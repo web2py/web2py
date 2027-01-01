@@ -1358,7 +1358,7 @@ def formstyle_bootstrap4_inline_factory(col_label_size=3):
     def _inner(form, fields):
         label_col_class = "col-sm-%d" % col_label_size
         col_class = "col-sm-%d" % (12 - col_label_size)
-        offset_class = "col-sm-offset-%d" % col_label_size
+        offset_class = "offset-sm-%d" % col_label_size
         parent = CAT()
         for id, label, controls, help in fields:
             # wrappers
@@ -2733,6 +2733,11 @@ class SQLFORM(FORM):
         deletable = wenabled and deletable
         details = not groupby and details
         rows = None
+
+        # a search after sorting sends the order twice, in the url and in the form
+        for request_vars in (request.get_vars, request.vars):
+            if isinstance(request_vars.order, list):
+                request_vars.order = request_vars.order[-1]
 
         # see issue 1980. Basically we can have keywords in get_vars
         # (i.e. when the search term is propagated through page=2&keywords=abc)
