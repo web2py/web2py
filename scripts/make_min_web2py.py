@@ -16,7 +16,6 @@ web2py.py
 anyserver.py
 applications/__init__.py
 applications/welcome/controllers/default.py
-handlers/fcgihandler.py
 handlers/gaehandler.py
 handlers/wsgihandler.py
 """

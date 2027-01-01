@@ -6,6 +6,9 @@ This file is part of the web2py Web Framework
 Copyrighted by Massimo Di Pierro <mdipierro@cs.depaul.edu>
 License: LGPLv3 (http://www.gnu.org/licenses/lgpl.html)
 
+DEPRECATED: it needs gluon/contrib/gateways/fcgi.py, which does not work on
+Python 3.9 or later. Use wsgihandler.py with a WSGI server instead.
+
 This is a handler for lighttpd+fastcgi
 This file has to be in the PYTHONPATH
 Put something like this in the lighttpd.conf file:

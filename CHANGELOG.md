@@ -1,3 +1,12 @@
+## 3.4.X
+
+- gluon.contrib.feedparser works on Python 3 again and no longer needs cgi. The
+  HTML of a feed is reduced to known elements and attributes: scripts, forms,
+  styles, SVG and MathML are dropped.
+- deprecated gluon.contrib.gateways.fcgi and handlers/fcgihandler.py, which do
+  not work on Python 3.9 or later. Use handlers/wsgihandler.py.
+- examples: global/vars documents the objects of web2py again.
+
 ## 3.1 - 3.3.X
 
 Security hardening since 3.0.x. Two opt-in features are worth calling out:

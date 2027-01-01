@@ -27,6 +27,11 @@
 """
 fcgi - a FastCGI/WSGI gateway.
 
+DEPRECATED: this module needs modules that Python 3.9 and 3.13 removed
+(dummy_threading and cgi), so it does not work on any supported version of
+Python, and it will be removed. Use a WSGI server with handlers/wsgihandler.py,
+or the FastCGI server of the flup package (see anyserver.py).
+
 For more information about FastCGI, see <http://www.fastcgi.com/>.
 
 For more information about the Web Server Gateway Interface, see
@@ -50,6 +55,15 @@ Modified for web2py
 
 __author__ = "Allan Saddi <allan@saddi.com>"
 __version__ = "$Revision$"
+
+import warnings
+
+warnings.warn(
+    "gluon.contrib.gateways.fcgi is deprecated, does not work on Python 3.9 or later and will be removed: "
+    "use a WSGI server with handlers/wsgihandler.py",
+    DeprecationWarning,
+    stacklevel=2,
+)
 
 import cgi
 import errno
