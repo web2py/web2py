@@ -6,11 +6,14 @@
 """
 import datetime
 import io
+import itertools
 import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 from gluon.html import FORM, _issue_formkey
 from gluon.sqlhtml import (SQLFORM, SQLTABLE, ExporterCSV, ExporterCSV_hidden,
@@ -767,6 +770,10 @@ class TestExpiredForm(unittest.TestCase):
     def setUp(self):
         from gluon.globals import current
 
+        # a user takes longer between saves than a step of a Windows clock, which can be 15 ms
+        clock = mock.patch("gluon.html.time.time_ns", side_effect=itertools.count(time.time_ns(), 10**6))
+        clock.start()
+        self.addCleanup(clock.stop)
         self.current = current
         self.saved = {k: getattr(current, k) for k in ("request", "response", "session", "T") if hasattr(current, k)}
         current.request = Request(env={})
