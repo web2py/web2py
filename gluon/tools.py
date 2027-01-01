@@ -12,6 +12,7 @@ Auth, Mail, PluginManager and various utilities
 
 import _thread as thread
 import base64
+import calendar
 import configparser
 import datetime
 import email.utils
@@ -1418,7 +1419,7 @@ class AuthJWT(object):
             # signature verification failed
             raise HTTP(400, "Token signature is invalid")
         if self.verify_expiration:
-            now = time.mktime(utcnow().timetuple())
+            now = calendar.timegm(utcnow().timetuple())
             if tokend["exp"] + self.leeway < now:
                 raise HTTP(400, "Token is expired")
         if callable(self.before_authorization):
@@ -1432,11 +1433,9 @@ class AuthJWT(object):
         We (mis)use the heavy default auth mechanism to avoid any further computation,
         while sticking to a somewhat-stable Auth API.
         """
-        # TODO: Check the following comment
-        # is the following safe or should we use
-        # calendar.timegm(utcnow().timetuple())
-        # result seem to be the same (seconds since epoch, in UTC)
-        now = time.mktime(utcnow().timetuple())
+        # iat and exp are seconds since the epoch in UTC. time.mktime() would read
+        # utcnow() as local time and shift them by the UTC offset of the server.
+        now = calendar.timegm(utcnow().timetuple())
         expires = now + self.expiration
         payload = dict(
             hmac_key=session_auth["hmac_key"],
@@ -1448,7 +1447,7 @@ class AuthJWT(object):
         return payload
 
     def refresh_token(self, orig_payload):
-        now = time.mktime(utcnow().timetuple())
+        now = calendar.timegm(utcnow().timetuple())
         if self.verify_expiration:
             orig_exp = orig_payload["exp"]
             if orig_exp + self.leeway < now:
